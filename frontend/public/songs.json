@@ -5,6 +5,7 @@
             "title": "Week03-Untitled",
             "artist": "Aisha Garba Muktar",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape"
@@ -17,6 +18,7 @@
             "title": "Fault Lines",
             "artist": "Ali Büyükduman",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -30,6 +32,7 @@
             "title": "Saraçhane Soundscape",
             "artist": "Ali Uzun",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -43,6 +46,7 @@
             "title": "Week03-Untitled",
             "artist": "Alp Eroğlu",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape"
@@ -55,6 +59,7 @@
             "title": "Environmental Sound",
             "artist": "Aslı Özcan",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -68,6 +73,7 @@
             "title": "18th Biennial",
             "artist": "Ayşenur Canıtez",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -81,6 +87,7 @@
             "title": "Persecution",
             "artist": "Baran Ay",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -94,6 +101,7 @@
             "title": "Social Composition",
             "artist": "Ceren Özben",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -107,6 +115,7 @@
             "title": "Week 03 Composition",
             "artist": "Ceyda Koşer",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape"
@@ -119,6 +128,7 @@
             "title": "Social Sound Composition",
             "artist": "Doğa Özbeklik",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -132,6 +142,7 @@
             "title": "Environmental Sound Composition",
             "artist": "Duru Özcan",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -145,6 +156,7 @@
             "title": "Social Sound Composition",
             "artist": "Farah Garayeva",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -155,22 +167,10 @@
         },
         {
             "id": 13,
-            "title": "Social Sound Composition",
-            "artist": "Farah Garayeva",
-            "date": 2026,
-            "tags": [
-                "Music Concrete",
-                "Soundscape",
-                "Social"
-            ],
-            "url": "https://drive.google.com/file/d/1WPmCG3a7quB0TBJX-5xwY27gqp3zBieZ/view?usp=share_link",
-            "cover": "covers/cover-default.jpg"
-        },
-        {
-            "id": 14,
             "title": "Doppitz",
             "artist": "Faruk Sarı",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -180,10 +180,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 15,
+            "id": 14,
             "title": "Political Sound Composition",
             "artist": "İpek Ögetürk",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -193,10 +194,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 16,
+            "id": 15,
             "title": "Political Sound Composition",
             "artist": "Jeyla Gulamova",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -206,10 +208,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 17,
+            "id": 16,
             "title": "Environmental Sound Composition",
             "artist": "Kerem Yaşlıçimen",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -219,10 +222,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 18,
+            "id": 17,
             "title": "Environmental Sound Composition",
             "artist": "Lal Tügran",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -232,10 +236,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 19,
+            "id": 18,
             "title": "Social Sound Composition",
             "artist": "Mert Çambol",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -245,10 +250,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 20,
+            "id": 19,
             "title": "Week 03",
             "artist": "Nil Baykan",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape"
@@ -257,10 +263,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 21,
+            "id": 20,
             "title": "Week 03",
             "artist": "Nisa Emer",
             "date": 2026,
+            "feed": 0,
             "tags": [
                 "Music Concrete",
                 "Soundscape"
@@ -269,10 +276,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 22,
+            "id": 21,
             "title": "Social Sound Week 03",
             "artist": "Rüya Mihdavi",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -282,10 +290,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 23,
+            "id": 22,
             "title": "Environmental Sound Week 03",
             "artist": "Sarah Fateh",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",
@@ -295,10 +304,11 @@
             "cover": "covers/cover-default.jpg"
         },
         {
-            "id": 24,
+            "id": 23,
             "title": "Environmental Sound Week 03",
             "artist": "Umut Tellioğlu",
             "date": 2026,
+            "feed": 1,
             "tags": [
                 "Music Concrete",
                 "Soundscape",

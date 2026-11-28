@@ -293,3 +293,106 @@ body {
 :root {
     --ws-cursor-color: #ffbb00;
 }
+
+/* Dialog modals & form inputs */
+dialog.archive-dialog {
+    margin: auto;
+}
+
+dialog.archive-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.72);
+    backdrop-filter: blur(6px);
+}
+
+.archive-input {
+    background-color: var(--color-surface-container-highest);
+    color: var(--color-on-surface);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    outline: none;
+    transition: border-color 0.2s ease;
+}
+
+.archive-input:focus {
+    border-color: var(--color-primary);
+}
+
+html.light .archive-input {
+    border-color: rgba(0, 0, 0, 0.18);
+}
+
+.source-tab {
+    color: rgba(255, 255, 255, 0.6);
+    transition: all 0.2s ease;
+}
+
+.source-tab.active {
+    background-color: var(--color-primary);
+    color: #000000;
+}
+
+html.light .source-tab {
+    color: rgba(0, 0, 0, 0.65);
+}
+
+/* Status pills */
+.status-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.55rem;
+    border-radius: 9999px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    border: 1px solid transparent;
+}
+
+.status-processing {
+    background: rgba(56, 189, 248, 0.15);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.3);
+}
+
+.status-pending {
+    background: rgba(252, 191, 73, 0.16);
+    color: #fcbf49;
+    border-color: rgba(252, 191, 73, 0.35);
+}
+
+.status-approved {
+    background: rgba(16, 185, 129, 0.16);
+    color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+.status-rejected {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+    border-color: rgba(245, 158, 11, 0.35);
+}
+
+.status-failed {
+    background: rgba(239, 68, 68, 0.16);
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.35);
+}
+
+html.light .status-processing {
+    color: #0369a1;
+}
+
+html.light .status-pending {
+    color: #9a6700;
+}
+
+html.light .status-approved {
+    color: #047857;
+}
+
+html.light .status-rejected {
+    color: #b45309;
+}
+
+html.light .status-failed {
+    color: #b91c1c;
+}

@@ -1,44 +1,23 @@
-/**
- * Song Renderer Module
- * Fetches song data and renders song cards dynamically.
- */
+import { apiGet } from "./api.js";
+import { formatTime } from "./player.js";
 
 const DEFAULT_COVER = "covers/cover-default.png";
 
 /**
- * Fetch songs from the JSON data file.
- * @returns {Promise<Array>} Array of song objects
+ * Fetch approved public tracks from the backend API.
  */
-export async function fetchSongs() {
-    const base = import.meta.env.BASE_URL;
-    const response = await fetch(`${base}songs.json`);
-    if (!response.ok) {
-        throw new Error(`Failed to fetch songs: ${response.status}`);
-    }
-    const data = await response.json();
-    const songs = data.songs || [];
-
-    // Resolve relative URLs with the base path
-    return songs.map((song) => ({
-        ...song,
-        url: song.url && !song.url.startsWith("http") ? `${base}${song.url}` : song.url,
-        cover: resolveCoverUrl(song.cover, base),
-    }));
+export async function fetchPublicTracks(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.userId) qs.set("userId", String(params.userId));
+    if (params.tag) qs.set("tag", params.tag);
+    if (params.q) qs.set("q", params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const data = await apiGet(`/api/tracks${suffix}`);
+    return data.tracks || [];
 }
 
 /**
- * Resolve cover image URL. Falls back to default cover.
- */
-function resolveCoverUrl(cover, base) {
-    if (!cover) return `${base}${DEFAULT_COVER}`;
-    if (cover.startsWith("http")) return cover;
-    return `${base}${cover}`;
-}
-
-/**
- * Extract all unique tags from songs array.
- * @param {Array} songs
- * @returns {Array<string>} Sorted unique tags
+ * Extract all unique tags from tracks array.
  */
 export function extractAllTags(songs) {
     const tagSet = new Set();
@@ -52,16 +31,13 @@ export function extractAllTags(songs) {
 
 /**
  * Render tag filter buttons in the sidebar.
- * @param {Array<string>} tags
- * @param {HTMLElement} container
- * @param {Function} onTagClick - callback(tag, isActive)
  */
 export function renderTagFilters(tags, container, onTagClick) {
     container.innerHTML = "";
     tags.forEach((tag) => {
         const btn = document.createElement("button");
         btn.className =
-            "tag-btn px-4 py-2 bg-white/5 hover:bg-white/10 text-white/70 text-xs font-bold rounded-md transition-all border border-white/10 uppercase tracking-wider";
+            "tag-btn px-4 py-2 bg-white/5 hover:bg-white/10 text-white/70 text-xs font-bold rounded-md transition-all border border-white/10 uppercase tracking-wider cursor-pointer";
         btn.textContent = tag;
         btn.dataset.tag = tag;
         btn.addEventListener("click", () => {
@@ -72,12 +48,33 @@ export function renderTagFilters(tags, container, onTagClick) {
     });
 }
 
+function renderStatusBadge(song) {
+    const labels = {
+        processing: { text: "Processing Audio", cls: "status-badge status-processing" },
+        pending: { text: "Pending Approval", cls: "status-badge status-pending" },
+        approved: { text: "Approved", cls: "status-badge status-approved" },
+        rejected: { text: "Needs Revision", cls: "status-badge status-rejected" },
+        failed: { text: "Processing Failed", cls: "status-badge status-failed" },
+    };
+    const info = labels[song.status] || { text: song.status, cls: "status-badge" };
+    return `<span class="${info.cls}">${escapeHtml(info.text)}</span>`;
+}
+
 /**
  * Create and render a song card.
- * @param {Object} song - Song data object
- * @param {HTMLElement} container - Parent container to append card to
  */
-export function renderSongCard(song, container) {
+export function renderSongCard(song, container, options = {}) {
+    const {
+        showStatus = false,
+        showAdminMeta = false,
+        actionsHtml = "",
+        idPrefix = "",
+    } = options;
+
+    const base = import.meta.env.BASE_URL || "/";
+    const defaultCoverUrl = `${base}${DEFAULT_COVER}`;
+    const coverSrc = song.coverUrl || defaultCoverUrl;
+
     const article = document.createElement("article");
     article.className =
         "song-card group relative flex flex-col md:flex-row gap-5 bg-surface-container-low p-5 rounded-lg border border-white/5";
@@ -93,20 +90,58 @@ export function renderSongCard(song, container) {
         )
         .join("");
 
-    const coverSrc = song.cover || `${import.meta.env.BASE_URL}${DEFAULT_COVER}`;
+    const artistEl = song.userId
+        ? `<button type="button" data-artist-user-id="${song.userId}" class="text-sm text-on-surface-variant hover:text-primary transition-colors text-left cursor-pointer underline-offset-4 hover:underline">${escapeHtml(song.artist)}</button>`
+        : `<p class="text-sm text-on-surface-variant">${escapeHtml(song.artist)}</p>`;
+
+    const canPlay = Boolean(song.streamUrl) && song.status !== "processing" && song.status !== "failed";
+    const durationText = Number.isFinite(song.duration) && song.duration > 0 ? formatTime(song.duration) : "&mdash;";
+
+    const waveformSection = canPlay
+        ? `
+        <div id="${idPrefix}waveform-${song.id}" class="waveform-container">
+          <div class="hover-overlay"></div>
+        </div>
+        <div id="${idPrefix}spectrogram-wrapper-${song.id}" class="spectrogram-wrapper">
+          <div id="${idPrefix}spectrogram-${song.id}" class="spectrogram-container"></div>
+        </div>
+        <div id="${idPrefix}error-${song.id}" class="hidden text-red-400 text-xs mt-2 px-1"></div>
+      `
+        : song.status === "processing"
+          ? `<div class="mt-4 p-4 rounded-md bg-surface-container border border-white/5 flex items-center gap-3 text-sm text-on-surface-variant">
+               <span class="material-symbols-outlined text-primary animate-spin">progress_activity</span>
+               <span>Transcoding audio stream &amp; generating waveform peaks…</span>
+             </div>`
+          : `<div class="mt-4 p-4 rounded-md bg-red-500/10 border border-red-500/20 text-sm text-red-300">
+               ${escapeHtml(song.errorMessage || "Audio processing failed.")}
+             </div>`;
+
+    const reviewBanner =
+        showStatus && song.status === "rejected" && song.reviewNote
+            ? `<div class="mt-3 p-3 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
+                 <strong class="uppercase tracking-wider">Instructor Note:</strong> ${escapeHtml(song.reviewNote)}
+               </div>`
+            : "";
+
+    const adminMetaLine = showAdminMeta
+        ? `<div class="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-white/50">
+             ${song.uploaderEmail ? `<span><span class="text-white/30">Email:</span> ${escapeHtml(song.uploaderEmail)}</span>` : ""}
+             <span><span class="text-white/30">Source:</span> ${song.sourceType === "gdrive" ? "Google Drive Import" : "Direct Upload"}</span>
+           </div>`
+        : "";
 
     article.innerHTML = `
     <!-- Cover Image -->
     <div class="flex flex-col items-start w-full md:w-36 flex-shrink-0">
-      <div class="relative w-full h-36 overflow-hidden rounded-md">
+      <div class="relative w-full h-36 overflow-hidden rounded-md bg-surface-container-highest">
         <img
           src="${escapeHtml(coverSrc)}"
           alt="${escapeHtml(song.title)} cover"
           class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-          onerror="this.src='${escapeHtml(`${import.meta.env.BASE_URL}${DEFAULT_COVER}`)}'"
+          onerror="this.src='${escapeHtml(defaultCoverUrl)}'"
         />
       </div>
-      ${song.date ? `<span class="px-2 py-1 bg-surface-container-highest text-white/30 text-sm rounded mt-2">${song.date}</span>` : ""}
+      ${song.year ? `<span class="px-2 py-1 bg-surface-container-highest text-white/40 text-xs font-mono rounded mt-2">${escapeHtml(String(song.year))}</span>` : ""}
     </div>
 
     <!-- Song Content -->
@@ -114,58 +149,67 @@ export function renderSongCard(song, container) {
       <div>
         <div class="flex flex-col sm:flex-row justify-between items-start gap-2 mb-1">
           <div class="flex-1 min-w-0">
-            <h2 class="font-headline text-xl font-bold tracking-tight mb-0.5 text-white truncate">${escapeHtml(song.title)}</h2>
-            <p class="text-sm text-on-surface-variant">${escapeHtml(song.artist)}</p>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="font-headline text-xl font-bold tracking-tight text-white truncate">${escapeHtml(song.title)}</h2>
+              ${showStatus ? renderStatusBadge(song) : ""}
+            </div>
+            ${artistEl}
+            ${adminMetaLine}
           </div>
           <div class="flex gap-2 flex-shrink-0 flex-wrap">
             ${tagsHtml}
           </div>
         </div>
 
-        <!-- Waveform View (default) -->
-        <div id="waveform-${song.id}" class="waveform-container">
-          <div class="hover-overlay"></div>
-        </div>
+        ${song.description ? `<p class="text-xs text-on-surface-variant/90 mt-1.5 line-clamp-2">${escapeHtml(song.description)}</p>` : ""}
 
-        <!-- Spectrogram View (hidden by default) -->
-        <div id="spectrogram-wrapper-${song.id}" class="spectrogram-wrapper"><div id="spectrogram-${song.id}" class="spectrogram-container"></div></div>
-
-        <!-- Error Message -->
-        <div id="error-${song.id}" class="hidden text-red-400 text-xs mt-2 px-1"></div>
+        ${waveformSection}
+        ${reviewBanner}
       </div>
 
       <!-- Controls -->
-      <div class="flex items-center justify-between mt-3">
+      <div class="flex flex-wrap items-center justify-between gap-3 mt-3">
         <div class="flex items-center gap-4">
-          <button data-play-id="${song.id}"
-            class="w-11 h-11 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95"
-            aria-label="Play ${escapeHtml(song.title)}">
-            <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
-          </button>
-          <button data-toggle-id="${song.id}"
-            class="view-toggle-btn flex items-center gap-2 text-on-surface-variant hover:text-white transition-colors"
-            aria-label="Toggle spectrogram view">
-            <span class="material-symbols-outlined text-lg">equalizer</span>
-            <span class="view-label text-[10px] uppercase font-bold tracking-wider">Spectrogram</span>
-          </button>
+          ${
+              canPlay
+                  ? `
+            <button data-play-id="${song.id}"
+              class="w-11 h-11 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95 cursor-pointer"
+              aria-label="Play ${escapeHtml(song.title)}">
+              <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+            </button>
+            <button data-toggle-id="${song.id}"
+              class="view-toggle-btn flex items-center gap-2 text-on-surface-variant hover:text-white transition-colors cursor-pointer"
+              aria-label="Toggle spectrogram view">
+              <span class="material-symbols-outlined text-lg">equalizer</span>
+              <span class="view-label text-[10px] uppercase font-bold tracking-wider">Spectrogram</span>
+            </button>
+          `
+                  : ""
+          }
+          ${actionsHtml ? `<div class="flex items-center gap-2 flex-wrap">${actionsHtml}</div>` : ""}
         </div>
-        <div class="flex items-center gap-3 text-on-surface-variant">
-          <span id="time-${song.id}" class="text-xs font-mono">0:00</span>
-          <span class="text-xs text-white/20">/</span>
-          <span id="duration-${song.id}" class="text-xs font-mono">&mdash;</span>
-        </div>
+        ${
+            canPlay
+                ? `
+          <div class="flex items-center gap-3 text-on-surface-variant">
+            <span id="${idPrefix}time-${song.id}" class="text-xs font-mono">0:00</span>
+            <span class="text-xs text-white/20">/</span>
+            <span id="${idPrefix}duration-${song.id}" class="text-xs font-mono">${durationText}</span>
+          </div>
+        `
+                : ""
+        }
       </div>
     </div>
   `;
 
     container.appendChild(article);
+    return article;
 }
 
-/**
- * Escape HTML to prevent XSS.
- */
-function escapeHtml(str) {
+export function escapeHtml(str) {
     const div = document.createElement("div");
-    div.appendChild(document.createTextNode(str));
+    div.appendChild(document.createTextNode(str ?? ""));
     return div.innerHTML;
 }

@@ -24,8 +24,6 @@ Update the worker URL in `frontend/src/player.js`:
 // Replace this placeholder:
 const CLOUDFLARE_WORKER_URL = "https://gdrive-proxy.YOUR-SUBDOMAIN.workers.dev";
 
-// With your actual URL, e.g.:
-const CLOUDFLARE_WORKER_URL = "https://gdrive-proxy.alptugan.workers.dev";
 ```
 
 ## Testing

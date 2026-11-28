@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>About — ÖZÜ Sonic Chamber</title>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
+        rel="stylesheet" />
+    <link rel="stylesheet" href="/src/style.css" />
+</head>
+
+<body class="bg-background min-h-screen">
+    <!-- Navigation -->
+    <nav
+        class="fixed top-0 w-full z-50 bg-background/80 backdrop-blur-xl border-b border-white/5 flex justify-between items-center px-6 md:px-12 py-4">
+        <div class="text-xl font-black tracking-tight text-primary font-headline uppercase">ÖZÜ Sonic Chamber</div>
+        <div class="hidden md:flex items-center gap-8">
+            <a class="font-medium tracking-tight text-white/60 hover:text-white transition-colors"
+                href="/">Feed</a>
+            <a class="font-medium tracking-tight text-primary border-b-2 border-primary pb-1"
+                href="/about.html">About</a>
+        </div>
+        <div class="flex items-center gap-4">
+            <button id="theme-toggle"
+                class="p-2 rounded-full hover:bg-white/5 transition-all duration-200 text-white/60 hover:text-white cursor-pointer"
+                aria-label="Toggle theme">
+                <span id="theme-toggle-icon" class="material-symbols-outlined">light_mode</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="pt-32 pb-20 px-6 md:px-12 max-w-[1600px] mx-auto">
+        <div class="max-w-4xl">
+            <header class="mb-12">
+                <h1 class="font-headline text-4xl md:text-6xl font-black tracking-tighter mb-4 text-white uppercase">
+                    About</h1>
+                <p class="text-on-surface-variant max-w-2xl text-lg leading-relaxed">
+                    A focused platform for archiving, studying, and reflecting on student-produced sonic work.
+                </p>
+            </header>
+
+            <div class="mt-4">
+                <h2 class="font-headline text-xl font-bold tracking-tight text-white mt-10 mb-3">Platform Overview &amp;
+                    Rights Management</h2>
+                <p class="text-on-surface-variant leading-relaxed">
+                    This platform showcases soundtracks created by students in the COD 323 Sound Design and COD 412
+                    Sound Projects &amp; Media courses. These audio works represent the culmination of weekly
+                    assignments and semester-long final projects. Please note that these tracks are not available for
+                    public use or distribution. They remain the intellectual property of the creators. To request usage
+                    permissions, please contact Alp Tuğan via the link provided in the page footer.
+                </p>
+
+                <h2 class="font-headline text-xl font-bold tracking-tight text-white mt-10 mb-3">Technical Rationale
+                </h2>
+                <p class="text-on-surface-variant leading-relaxed">
+                    We developed this custom site to address the limitations of existing online audio platforms. Most
+                    commercial services require expensive subscriptions and provide limited utility for academic
+                    research. Furthermore, standard platforms lack essential sound analysis features. This site fills
+                    that gap by providing tools to generate and display sound spectrograms directly within the browser.
+                </p>
+
+                <h2 class="font-headline text-xl font-bold tracking-tight text-white mt-10 mb-3">Course Profile: COD 323
+                    (Sound Design)</h2>
+                <p class="text-on-surface-variant leading-relaxed">
+                    COD 323 Sound Design introduces students to the fundamental theories and practices of audio
+                    production. Students gain technical proficiency in Digital Audio Workstations (DAWs) to master
+                    mixing and mastering for moving images. The curriculum covers practical skills such as field
+                    recording, microphone placement, and podcast production. On the theoretical side, students explore
+                    acousmatics, noise, and the distinction between diegetic and non-diegetic sound.
+                </p>
+
+                <h2 class="font-headline text-xl font-bold tracking-tight text-white mt-10 mb-3">Course Profile: COD 412
+                    (Sound Projects &amp; Media)</h2>
+                <p class="text-on-surface-variant leading-relaxed">
+                    COD 412 Sound Projects &amp; Media offers an advanced exploration of sound within the context of
+                    contemporary art and technology. This course focuses on diverse topics including sound
+                    installations, sonic sculptures, and sound-reactive systems. Students investigate new musical
+                    interfaces and product prototypes that facilitate audio interaction. Additionally, the course
+                    emphasizes acoustic ecology and soundscape design to help students understand the relationship
+                    between listeners and their environments.
+                </p>
+
+                <h2 class="font-headline text-xl font-bold tracking-tight text-white mt-10 mb-3">Pedagogical Impact</h2>
+                <p class="text-on-surface-variant leading-relaxed">
+                    This repository serves as a centralized archive for all course outcomes. It provides a dedicated
+                    space for students to engage in peer review and analyze the work of their colleagues. By documenting
+                    these projects, the platform allows new students to study previous successes and gain inspiration
+                    for their own creative journeys.
+                </p>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-background w-full py-16 px-6 md:px-12 border-t border-white/5">
+        <div class="flex flex-col md:flex-row justify-between items-center gap-8 w-full max-w-[1600px] mx-auto">
+            <div class="text-[10px] uppercase font-bold tracking-[0.2em] text-white/30">
+                © 2026 CURATED SOUND ARCHIVE. ÖZYEĞİN UNIVERSITY, <a
+                    class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
+                    href="https://www.ozyegin.edu.tr/en/communication-design">COMMUNICATION DESGIN</a> DEPARTMENT.
+            </div>
+            <div class="flex gap-8">
+                <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
+                    href="#">Manifesto</a>
+                <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
+                    href="about.html">About</a>
+                <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
+                    href="https://www.alptugan.com">Contact</a>
+            </div>
+        </div>
+    </footer>
+
+    <script type="module">
+        const htmlEl = document.documentElement;
+        const themeToggle = document.getElementById('theme-toggle');
+        const themeIcon = document.getElementById('theme-toggle-icon');
+
+        const setThemeIcon = (isLight) => {
+            if (!themeIcon) {
+                return;
+            }
+            themeIcon.textContent = isLight ? 'dark_mode' : 'light_mode';
+        };
+
+        const storedTheme = localStorage.getItem('theme');
+        const isLightInitial = storedTheme === 'light';
+
+        htmlEl.classList.toggle('light', isLightInitial);
+        setThemeIcon(isLightInitial);
+
+        if (themeToggle) {
+            themeToggle.addEventListener('click', () => {
+                const isLight = htmlEl.classList.toggle('light');
+                localStorage.setItem('theme', isLight ? 'light' : 'dark');
+                setThemeIcon(isLight);
+            });
+        }
+    </script>
+</body>
+
+</html>

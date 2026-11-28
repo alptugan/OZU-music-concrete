@@ -1,0 +1,384 @@
+import express from "express";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import multer from "multer";
+import { enqueueTrackProcessing, extractGDriveFileId } from "../audioPipeline.js";
+
+const ALLOWED_AUDIO_EXTS = new Set([".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".webm"]);
+const ALLOWED_IMAGE_MIME = new Map([
+    ["image/jpeg", ".jpg"],
+    ["image/jpg", ".jpg"],
+    ["image/png", ".png"],
+    ["image/webp", ".webp"],
+]);
+
+function parseTags(raw) {
+    if (!raw) return [];
+    let arr = [];
+    if (Array.isArray(raw)) {
+        arr = raw;
+    } else if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (trimmed.startsWith("[")) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                if (Array.isArray(parsed)) arr = parsed;
+            } catch {
+                arr = trimmed.split(",");
+            }
+        } else {
+            arr = trimmed.split(",");
+        }
+    }
+    const unique = [];
+    const seen = new Set();
+    for (const item of arr) {
+        const clean = String(item).trim().slice(0, 32);
+        if (clean && !seen.has(clean.toLowerCase())) {
+            seen.add(clean.toLowerCase());
+            unique.push(clean);
+            if (unique.length >= 8) break;
+        }
+    }
+    return unique;
+}
+
+function canViewTrack(track, user) {
+    if (track.status === "approved") return true;
+    if (!user) return false;
+    return user.role === "admin" || track.user_id === user.id;
+}
+
+export function createTracksRouter({ config, db, storage, requireAuth }) {
+    const router = express.Router();
+    const uploadTmpDir = path.join(os.tmpdir(), "ozu-sonic-uploads");
+    fs.mkdirSync(uploadTmpDir, { recursive: true });
+
+    const trackUpload = multer({
+        dest: uploadTmpDir,
+        limits: {
+            fileSize: config.maxUploadMb * 1024 * 1024,
+        },
+        fileFilter: (_req, file, cb) => {
+            if (file.fieldname === "audio") {
+                const ext = path.extname(file.originalname || "").toLowerCase();
+                if (file.mimetype.startsWith("audio/") || file.mimetype === "video/webm" || ALLOWED_AUDIO_EXTS.has(ext)) {
+                    cb(null, true);
+                } else {
+                    cb(new Error("Unsupported audio format. Allowed: MP3, WAV, FLAC, OGG, M4A, AAC, AIFF, WebM."));
+                }
+            } else if (file.fieldname === "cover") {
+                if (ALLOWED_IMAGE_MIME.has(file.mimetype)) {
+                    cb(null, true);
+                } else {
+                    cb(new Error("Cover image must be JPEG, PNG, or WebP."));
+                }
+            } else {
+                cb(new Error("Unexpected upload field."));
+            }
+        },
+    });
+
+    router.get("/", (req, res) => {
+        const userId = req.query.userId ? String(req.query.userId) : "";
+        const tag = req.query.tag ? String(req.query.tag) : "";
+        const q = req.query.q ? String(req.query.q) : "";
+
+        const rows = db.listApprovedTracks({ userId, tag, q });
+        res.json({
+            tracks: rows.map((r) => db.formatTrack(r)),
+        });
+    });
+
+    router.get("/mine", requireAuth, (req, res) => {
+        const rows = db.listUserTracks(req.user.id);
+        res.json({
+            tracks: rows.map((r) => db.formatTrack(r, { includeOwnerDetails: true })),
+        });
+    });
+
+    router.post(
+        "/",
+        requireAuth,
+        trackUpload.fields([
+            { name: "audio", maxCount: 1 },
+            { name: "cover", maxCount: 1 },
+        ]),
+        async (req, res, next) => {
+            const audioFile = req.files?.audio?.[0] || null;
+            const coverFile = req.files?.cover?.[0] || null;
+            let keepAudioForPipeline = false;
+
+            try {
+                const title = String(req.body?.title || "").trim();
+                if (!title || title.length > 140) {
+                    return res.status(400).json({ error: "Track title is required (1–140 characters)." });
+                }
+
+                const description = String(req.body?.description || "").trim().slice(0, 1000);
+                const rawYear = req.body?.year;
+                const year = rawYear ? Number(rawYear) : new Date().getFullYear();
+                if (!Number.isInteger(year) || year < 1990 || year > 2100) {
+                    return res.status(400).json({ error: "Year must be a valid four-digit year." });
+                }
+
+                const tags = parseTags(req.body?.tags);
+                const gdriveUrl = String(req.body?.gdriveUrl || "").trim();
+
+                if (!audioFile && !gdriveUrl) {
+                    return res.status(400).json({ error: "Please attach an audio file or provide a Google Drive link." });
+                }
+
+                if (!audioFile && gdriveUrl && !extractGDriveFileId(gdriveUrl)) {
+                    return res.status(400).json({
+                        error: "Invalid Google Drive link. Paste a share link from drive.google.com.",
+                    });
+                }
+
+                if (coverFile && coverFile.size > config.maxCoverMb * 1024 * 1024) {
+                    return res.status(413).json({ error: `Cover image must be under ${config.maxCoverMb} MB.` });
+                }
+
+                // Only instructors/admins can opt to publish immediately; students always enter approval queue
+                const publishImmediately =
+                    req.user.role === "admin" &&
+                    (req.body?.publishImmediately === "true" || req.body?.publishImmediately === true);
+
+                const track = db.createTrack({
+                    userId: req.user.id,
+                    artistName: req.user.name,
+                    title,
+                    description,
+                    year,
+                    tags,
+                    originalFilename: audioFile ? audioFile.originalname : null,
+                    sourceGdriveUrl: audioFile ? null : gdriveUrl,
+                    targetStatus: publishImmediately ? "approved" : "pending",
+                });
+
+                if (coverFile) {
+                    const coverExt = ALLOWED_IMAGE_MIME.get(coverFile.mimetype) || ".jpg";
+                    const coverKey = `covers/${track.id}${coverExt}`;
+                    await storage.putFile(coverKey, coverFile.path, coverFile.mimetype);
+                    db.setTrackCover(track.id, coverKey);
+                }
+
+                keepAudioForPipeline = Boolean(audioFile);
+                enqueueTrackProcessing({
+                    trackId: track.id,
+                    localInputPath: audioFile ? audioFile.path : null,
+                    originalExt: audioFile ? path.extname(audioFile.originalname || "").toLowerCase() || ".audio" : ".audio",
+                    gdriveUrl: audioFile ? null : gdriveUrl,
+                    maxBytes: config.maxUploadMb * 1024 * 1024,
+                    storage,
+                    db,
+                });
+
+                const created = db.getTrackById(track.id);
+                res.status(202).json({
+                    track: db.formatTrack(created, { includeOwnerDetails: true }),
+                });
+            } catch (err) {
+                next(err);
+            } finally {
+                if (coverFile?.path) {
+                    await fsp.rm(coverFile.path, { force: true }).catch(() => {});
+                }
+                if (!keepAudioForPipeline && audioFile?.path) {
+                    await fsp.rm(audioFile.path, { force: true }).catch(() => {});
+                }
+            }
+        },
+    );
+
+    router.patch("/:id", requireAuth, trackUpload.single("cover"), async (req, res, next) => {
+        const coverFile = req.file || null;
+        try {
+            const trackId = Number(req.params.id);
+            if (!Number.isInteger(trackId) || trackId <= 0) {
+                return res.status(400).json({ error: "Invalid track ID." });
+            }
+
+            const existing = db.getTrackById(trackId);
+            if (!existing) {
+                return res.status(404).json({ error: "Track not found." });
+            }
+
+            const isOwner = existing.user_id === req.user.id;
+            const isAdmin = req.user.role === "admin";
+            if (!isOwner && !isAdmin) {
+                return res.status(403).json({ error: "You do not have permission to edit this track." });
+            }
+
+            const title = String(req.body?.title ?? existing.title).trim();
+            if (!title || title.length > 140) {
+                return res.status(400).json({ error: "Track title is required (1–140 characters)." });
+            }
+
+            const description = String(req.body?.description ?? existing.description ?? "").trim().slice(0, 1000);
+            const rawYear = req.body?.year ?? existing.year;
+            const year = rawYear ? Number(rawYear) : null;
+            if (year !== null && (!Number.isInteger(year) || year < 1990 || year > 2100)) {
+                return res.status(400).json({ error: "Year must be a valid four-digit year." });
+            }
+
+            const tags = req.body?.tags !== undefined ? parseTags(req.body.tags) : JSON.parse(existing.tags_json || "[]");
+            const artistName =
+                isAdmin && req.body?.artist ? String(req.body.artist).trim().slice(0, 80) || existing.artist_name : existing.artist_name;
+
+            if (coverFile) {
+                if (coverFile.size > config.maxCoverMb * 1024 * 1024) {
+                    return res.status(413).json({ error: `Cover image must be under ${config.maxCoverMb} MB.` });
+                }
+                const coverExt = ALLOWED_IMAGE_MIME.get(coverFile.mimetype) || ".jpg";
+                const coverKey = `covers/${trackId}${coverExt}`;
+                if (existing.cover_key && existing.cover_key !== coverKey) {
+                    await storage.deleteObject(existing.cover_key).catch(() => {});
+                }
+                await storage.putFile(coverKey, coverFile.path, coverFile.mimetype);
+                db.setTrackCover(trackId, coverKey);
+            }
+
+            const updated = db.updateTrackMeta(trackId, { title, description, year, tags, artistName });
+            res.json({
+                track: db.formatTrack(updated, {
+                    includeOwnerDetails: true,
+                    includeAdminDetails: isAdmin,
+                }),
+            });
+        } catch (err) {
+            next(err);
+        } finally {
+            if (coverFile?.path) {
+                await fsp.rm(coverFile.path, { force: true }).catch(() => {});
+            }
+        }
+    });
+
+    router.delete("/:id", requireAuth, async (req, res, next) => {
+        try {
+            const trackId = Number(req.params.id);
+            if (!Number.isInteger(trackId) || trackId <= 0) {
+                return res.status(400).json({ error: "Invalid track ID." });
+            }
+
+            const existing = db.getTrackById(trackId);
+            if (!existing) {
+                return res.status(404).json({ error: "Track not found." });
+            }
+
+            const isOwner = existing.user_id === req.user.id;
+            const isAdmin = req.user.role === "admin";
+            if (!isOwner && !isAdmin) {
+                return res.status(403).json({ error: "You do not have permission to delete this track." });
+            }
+
+            await Promise.all([
+                storage.deleteObject(existing.original_key).catch(() => {}),
+                storage.deleteObject(existing.stream_key).catch(() => {}),
+                storage.deleteObject(existing.cover_key).catch(() => {}),
+            ]);
+
+            db.deleteTrack(trackId);
+            res.json({ ok: true });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.get("/:id/stream", async (req, res, next) => {
+        try {
+            const trackId = Number(req.params.id);
+            if (!Number.isInteger(trackId) || trackId <= 0) {
+                return res.status(400).json({ error: "Invalid track ID." });
+            }
+
+            const track = db.getTrackById(trackId);
+            if (!track) {
+                return res.status(404).json({ error: "Track not found." });
+            }
+
+            if (!canViewTrack(track, req.user)) {
+                return res.status(403).json({ error: "This track is not publicly available." });
+            }
+
+            if (!track.stream_key) {
+                return res.status(404).json({ error: "Audio stream is not ready yet." });
+            }
+
+            const obj = await storage.getStream(track.stream_key, req.headers.range);
+            res.status(obj.statusCode);
+            res.setHeader("Content-Type", "audio/mpeg");
+            res.setHeader("Accept-Ranges", "bytes");
+            res.setHeader("Content-Disposition", "inline");
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            if (obj.contentLength != null) {
+                res.setHeader("Content-Length", String(obj.contentLength));
+            }
+            if (obj.contentRange) {
+                res.setHeader("Content-Range", obj.contentRange);
+            }
+            res.setHeader(
+                "Cache-Control",
+                track.status === "approved" ? "public, max-age=86400" : "private, no-store",
+            );
+
+            obj.stream.on("error", (streamErr) => {
+                if (!res.headersSent) next(streamErr);
+                else res.destroy();
+            });
+            obj.stream.pipe(res);
+        } catch (err) {
+            if (err.statusCode === 416) {
+                if (err.totalSize != null) {
+                    res.setHeader("Content-Range", `bytes */${err.totalSize}`);
+                }
+                return res.status(416).end();
+            }
+            if (err.statusCode === 404) {
+                return res.status(404).json({ error: "Audio stream not found." });
+            }
+            next(err);
+        }
+    });
+
+    router.get("/:id/cover", async (req, res, next) => {
+        try {
+            const trackId = Number(req.params.id);
+            if (!Number.isInteger(trackId) || trackId <= 0) {
+                return res.status(400).json({ error: "Invalid track ID." });
+            }
+
+            const track = db.getTrackById(trackId);
+            if (!track || !track.cover_key) {
+                return res.status(404).json({ error: "Cover not found." });
+            }
+
+            if (!canViewTrack(track, req.user)) {
+                return res.status(403).json({ error: "Cover is not publicly available." });
+            }
+
+            const obj = await storage.getStream(track.cover_key, null);
+            res.status(200);
+            res.setHeader("Content-Type", obj.contentType || "image/jpeg");
+            if (obj.contentLength != null) {
+                res.setHeader("Content-Length", String(obj.contentLength));
+            }
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            res.setHeader(
+                "Cache-Control",
+                track.status === "approved" ? "public, max-age=86400" : "private, no-store",
+            );
+            obj.stream.pipe(res);
+        } catch (err) {
+            if (err.statusCode === 404) {
+                return res.status(404).json({ error: "Cover not found." });
+            }
+            next(err);
+        }
+    });
+
+    return router;
+}

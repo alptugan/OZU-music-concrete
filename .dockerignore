@@ -1,0 +1,12 @@
+node_modules/
+frontend/node_modules/
+server/node_modules/
+frontend/dist/
+server/data/
+.git/
+.DS_Store
+.env
+.env.*
+!.env.example
+cloudflare-worker/
+.pnpm-store/

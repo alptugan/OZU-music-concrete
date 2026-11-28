@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "frontend/index.html"
+        ],
+        "createdAt": "2026-11-27T21:59:28.289Z",
+        "reason": "False positive: pre-existing Tailwind typography uses text-4xl md:text-6xl (36-60px) h1 over text-lg/base (16-18px) body"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "frontend/about.html"
+        ],
+        "createdAt": "2026-11-27T21:59:28.310Z",
+        "reason": "False positive: pre-existing Tailwind typography uses text-4xl md:text-6xl (36-60px) h1 over text-lg/base (16-18px) body"
+      }
+    ]
+  }
+}

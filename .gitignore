@@ -1,8 +1,11 @@
 # Dependencies
 node_modules/
+server/node_modules/
 
-# Build output
+# Build output & local runtime data
 frontend/dist/
+server/data/
+.pnpm-store/
 
 # OS files
 .DS_Store

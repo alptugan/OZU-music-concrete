@@ -13,108 +13,166 @@
 <body class="bg-background min-h-screen">
     <!-- Navigation -->
     <nav
-        class="fixed top-0 w-full z-50 bg-background/80 backdrop-blur-xl border-b border-white/5 flex justify-between items-center px-6 md:px-12 py-4">
-        <div class="text-xl font-black tracking-tight text-primary font-headline uppercase">ÖZÜ Sonic Chamber</div>
-        <div class="hidden md:flex items-center gap-8">
-            <a class="font-medium tracking-tight text-primary border-b-2 border-primary pb-1" href="#">Feed</a>
-            <a class="font-medium tracking-tight text-white/60 hover:text-white transition-colors" href="#">Library</a>
-            <a class="font-medium tracking-tight text-white/60 hover:text-white transition-colors" href="#">About</a>
+        class="fixed top-0 w-full z-50 bg-background/80 backdrop-blur-xl border-b border-white/5 flex justify-between items-center px-4 md:px-12 py-4 gap-4">
+        <div class="flex items-center gap-4 min-w-0">
+            <a href="/" data-nav="feed" class="text-lg md:text-xl font-black tracking-tight text-primary font-headline uppercase truncate">ÖZÜ Sonic Chamber</a>
         </div>
-        <div class="flex items-center gap-4">
+        <div class="hidden md:flex items-center gap-8">
+            <button id="nav-feed" type="button" data-nav="feed"
+                class="nav-link font-medium tracking-tight text-primary border-b-2 border-primary pb-1 cursor-pointer">Feed</button>
+            <button id="nav-my-tracks" type="button" data-nav="mine"
+                class="nav-link hidden font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer">My Tracks</button>
+            <button id="nav-admin" type="button" data-nav="admin"
+                class="nav-link hidden font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5">
+                <span>Review Queue</span>
+                <span id="admin-pending-badge" class="hidden px-1.5 py-0.5 rounded-full bg-primary text-black text-[10px] font-black">0</span>
+            </button>
+            <a class="font-medium tracking-tight text-white/60 hover:text-white transition-colors"
+                href="/about.html">About</a>
+        </div>
+        <div class="flex items-center gap-2 md:gap-3 flex-shrink-0">
+            <div id="auth-controls" class="flex items-center gap-2"></div>
             <button id="theme-toggle"
-                class="p-2 rounded-full hover:bg-white/5 transition-all duration-200 text-white/60 hover:text-white cursor-pointer">
+                class="p-2 rounded-full hover:bg-white/5 transition-all duration-200 text-white/60 hover:text-white cursor-pointer"
+                aria-label="Toggle theme">
                 <span class="material-symbols-outlined">light_mode</span>
             </button>
-            <div
-                class="hidden w-10 h-10 rounded-full bg-surface-container-highest overflow-hidden border border-white/10">
-                <div class="w-full h-full bg-surface-container-high flex items-center justify-center">
-                    <span class="material-symbols-outlined text-on-surface-variant">person</span>
-                </div>
-            </div>
         </div>
     </nav>
 
+    <!-- Mobile sub-nav -->
+    <div class="md:hidden fixed top-[65px] w-full z-40 bg-background/90 backdrop-blur-lg border-b border-white/5 px-4 py-2 flex items-center gap-4 text-xs font-bold uppercase tracking-wider overflow-x-auto">
+        <button type="button" data-nav="feed" class="mobile-nav-link text-primary cursor-pointer">Feed</button>
+        <button id="mobile-my-tracks" type="button" data-nav="mine" class="mobile-nav-link hidden text-white/60 cursor-pointer">My Tracks</button>
+        <button id="mobile-admin" type="button" data-nav="admin" class="mobile-nav-link hidden text-white/60 cursor-pointer">Review Queue</button>
+        <a href="/about.html" class="text-white/60">About</a>
+    </div>
+
     <!-- Main Content -->
     <main class="pt-32 pb-20 px-6 md:px-12 max-w-[1600px] mx-auto">
-        <header class="mb-12">
-            <span class="font-label text-primary font-bold tracking-widest uppercase text-xs mb-3 block">Özyeğin
-                University, Communication Design Department</span>
-            <h1 class="font-headline text-4xl md:text-6xl font-black tracking-tighter mb-4 text-white uppercase">
-                Curated
-                Sound Archive</h1>
-            <p class="text-on-surface-variant max-w-2xl text-lg leading-relaxed">A curated repository of sonic textures,
-                conceptual compositions, and experimental soundscapes created by students in Alp Tuğan's COD 312 Sound
-                Design and COD 412 Sound Projects & Media courses.</p>
-        </header>
+        <!-- FEED / PROFILE VIEW -->
+        <section id="feed-section">
+            <header id="feed-header" class="mb-12">
+                <h1 class="font-headline text-4xl md:text-6xl font-black tracking-tighter mb-4 text-white uppercase">
+                    Curated Sound Archive</h1>
+                <p class="text-on-surface-variant max-w-2xl text-lg leading-relaxed">A curated repository of sonic textures,
+                    conceptual compositions, and experimental soundscapes created by students in Alp Tuğan's COD 312 Sound
+                    Design and COD 412 Sound Projects &amp; Media courses.</p>
+            </header>
 
-        <div class="flex flex-col lg:flex-row gap-12">
-            <!-- Left Column: Song List -->
-            <div class="lg:w-2/3">
-                <!-- Song List Container (populated by JS) -->
-                <div id="song-list" class="flex flex-col gap-6"></div>
-
-                <!-- Loading State -->
-                <div id="song-list-loading" class="text-center py-20">
-                    <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
-                    <p class="text-on-surface-variant mt-4">Loading archive...</p>
+            <!-- Student Profile Banner (shown when filtering by an artist) -->
+            <div id="student-profile-banner" class="hidden mb-10 p-6 rounded-lg bg-surface-container border border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                <div class="flex items-center gap-5">
+                    <div id="student-profile-avatar-slot" class="hidden w-16 h-16 rounded-full overflow-hidden border border-white/15 flex-shrink-0"></div>
+                    <div id="student-profile-initials" class="w-16 h-16 rounded-full bg-primary/20 text-primary border border-primary/30 flex items-center justify-center text-2xl font-black"></div>
+                    <div>
+                        <span class="text-[10px] uppercase tracking-widest font-bold text-primary">Student Profile</span>
+                        <h2 id="student-profile-name" class="font-headline text-2xl font-black text-white"></h2>
+                        <p id="student-profile-bio" class="text-sm text-on-surface-variant mt-1 max-w-xl"></p>
+                    </div>
                 </div>
-
-                <!-- Empty State (hidden by default) -->
-                <div id="song-list-empty" class="hidden text-center py-20">
-                    <span class="material-symbols-outlined text-4xl text-on-surface-variant">library_music</span>
-                    <p class="text-on-surface-variant mt-4">No songs in the archive yet.</p>
-                </div>
-
-                <!-- No Results State (hidden by default) -->
-                <div id="song-list-no-results" class="hidden text-center py-20">
-                    <span class="material-symbols-outlined text-4xl text-on-surface-variant">search_off</span>
-                    <p class="text-on-surface-variant mt-4">No songs match your search.</p>
-                </div>
+                <button id="clear-profile-filter-btn" type="button"
+                    class="px-4 py-2 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white/80 cursor-pointer">
+                    Back to Full Archive
+                </button>
             </div>
 
-            <!-- Right Column: Sidebar -->
-            <aside class="lg:w-1/3 flex flex-col gap-8">
-                <!-- Search -->
-                <section class="bg-surface-container p-6 rounded-lg border border-white/5 shadow-xl">
-                    <h3
-                        class="font-headline text-sm font-bold uppercase tracking-widest text-primary mb-4 flex items-center gap-2">
-                        <span class="material-symbols-outlined text-lg">search</span>
-                        Search Archive
-                    </h3>
-                    <div class="relative">
-                        <input id="search"
-                            class="w-full bg-surface-container-highest border-none rounded-md px-4 py-3 text-sm focus:ring-2 focus:ring-primary transition-all placeholder:text-white/20 text-white outline-none"
-                            placeholder="Search by title, artist, or tag..." type="text" />
-                    </div>
-                </section>
+            <div class="flex flex-col lg:flex-row gap-12">
+                <!-- Left Column: Song List -->
+                <div class="lg:w-2/3">
+                    <div id="song-list" class="flex flex-col gap-6"></div>
 
-                <!-- Tag Filters -->
-                <section class="bg-surface-container p-6 rounded-lg border border-white/5">
-                    <h3 class="font-headline text-xs font-bold uppercase tracking-widest text-white/40 mb-4">Tags</h3>
-                    <div id="tag-filters" class="flex flex-wrap gap-2">
-                        <!-- Populated by JS -->
+                    <div id="song-list-loading" class="text-center py-20">
+                        <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
+                        <p class="text-on-surface-variant mt-4">Loading archive...</p>
                     </div>
-                </section>
 
-                <!-- Archive Stats -->
-                <section class="p-6 border border-white/5 rounded-lg bg-gradient-to-br from-primary/5 to-transparent">
-                    <div class="flex justify-between items-center mb-4">
-                        <span class="text-xs text-white/40 uppercase font-bold">Archive Stats</span>
-                        <span class="material-symbols-outlined text-primary text-lg">insights</span>
+                    <div id="song-list-empty" class="hidden text-center py-20">
+                        <span class="material-symbols-outlined text-4xl text-on-surface-variant">library_music</span>
+                        <p class="text-on-surface-variant mt-4">No songs in the archive yet.</p>
                     </div>
-                    <div class="grid grid-cols-2 gap-4">
-                        <div>
-                            <div id="stat-tracks" class="text-2xl font-black text-white">0</div>
-                            <div class="text-[10px] text-white/40 uppercase font-bold">Tracks</div>
-                        </div>
-                        <div>
-                            <div id="stat-tags" class="text-2xl font-black text-white">0</div>
-                            <div class="text-[10px] text-white/40 uppercase font-bold">Tags</div>
-                        </div>
+
+                    <div id="song-list-no-results" class="hidden text-center py-20">
+                        <span class="material-symbols-outlined text-4xl text-on-surface-variant">search_off</span>
+                        <p class="text-on-surface-variant mt-4">No songs match your search.</p>
                     </div>
-                </section>
-            </aside>
-        </div>
+                </div>
+
+                <!-- Right Column: Sidebar -->
+                <aside class="lg:w-1/3 flex flex-col gap-8">
+                    <section class="bg-surface-container p-6 rounded-lg border border-white/5 shadow-xl">
+                        <h3
+                            class="font-headline text-sm font-bold uppercase tracking-widest text-primary mb-4 flex items-center gap-2">
+                            <span class="material-symbols-outlined text-lg">search</span>
+                            Search Archive
+                        </h3>
+                        <div class="relative">
+                            <input id="search"
+                                class="w-full bg-surface-container-highest border-none rounded-md px-4 py-3 text-sm focus:ring-2 focus:ring-primary transition-all placeholder:text-white/20 text-white outline-none"
+                                placeholder="Search by title, artist, or tag..." type="text" />
+                        </div>
+                    </section>
+
+                    <section class="bg-surface-container p-6 rounded-lg border border-white/5">
+                        <h3 class="font-headline text-xs font-bold uppercase tracking-widest text-white/40 mb-4">Tags</h3>
+                        <div id="tag-filters" class="flex flex-wrap gap-2"></div>
+                    </section>
+
+                    <section class="p-6 border border-white/5 rounded-lg bg-gradient-to-br from-primary/5 to-transparent">
+                        <div class="flex justify-between items-center mb-4">
+                            <span class="text-xs text-white/40 uppercase font-bold">Archive Stats</span>
+                            <span class="material-symbols-outlined text-primary text-lg">insights</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <div id="stat-tracks" class="text-2xl font-black text-white">0</div>
+                                <div class="text-[10px] text-white/40 uppercase font-bold">Tracks</div>
+                            </div>
+                            <div>
+                                <div id="stat-tags" class="text-2xl font-black text-white">0</div>
+                                <div class="text-[10px] text-white/40 uppercase font-bold">Tags</div>
+                            </div>
+                        </div>
+                    </section>
+                </aside>
+            </div>
+        </section>
+
+        <!-- MY TRACKS VIEW -->
+        <section id="my-tracks-section" class="hidden max-w-5xl">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                <div>
+                    <span class="text-[10px] uppercase tracking-widest font-bold text-primary">Student Studio</span>
+                    <h1 class="font-headline text-3xl md:text-5xl font-black tracking-tight text-white uppercase mt-1">My Tracks</h1>
+                    <p class="text-on-surface-variant text-sm mt-2">Upload audio files or link a Google Drive file. Tracks appear in the public archive once approved by the instructor.</p>
+                </div>
+                <button id="my-tracks-upload-btn" type="button"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 transition-all cursor-pointer flex-shrink-0">
+                    <span class="material-symbols-outlined text-base">add</span>
+                    Submit New Track
+                </button>
+            </div>
+            <div id="my-tracks-list" class="flex flex-col gap-6"></div>
+            <div id="my-tracks-empty" class="hidden text-center py-16 bg-surface-container-low rounded-lg border border-white/5">
+                <span class="material-symbols-outlined text-4xl text-on-surface-variant">graphic_eq</span>
+                <p class="text-on-surface-variant mt-3">You haven't submitted any tracks yet.</p>
+            </div>
+        </section>
+
+        <!-- ADMIN REVIEW QUEUE VIEW -->
+        <section id="admin-section" class="hidden max-w-5xl">
+            <div class="mb-8">
+                <span class="text-[10px] uppercase tracking-widest font-bold text-primary">Instructor Moderation</span>
+                <h1 class="font-headline text-3xl md:text-5xl font-black tracking-tight text-white uppercase mt-1">Review Queue</h1>
+                <p class="text-on-surface-variant text-sm mt-2">Listen to student submissions, inspect spectrograms, and approve tracks to publish them to the archive.</p>
+            </div>
+            <div id="admin-status-tabs" class="flex flex-wrap gap-2 mb-6"></div>
+            <div id="admin-track-list" class="flex flex-col gap-6"></div>
+            <div id="admin-empty" class="hidden text-center py-16 bg-surface-container-low rounded-lg border border-white/5">
+                <span class="material-symbols-outlined text-4xl text-on-surface-variant">check_circle</span>
+                <p class="text-on-surface-variant mt-3">No tracks in this queue.</p>
+            </div>
+        </section>
     </main>
 
     <!-- Footer -->
@@ -123,18 +181,192 @@
             <div class="text-[10px] uppercase font-bold tracking-[0.2em] text-white/30">
                 © 2026 CURATED SOUND ARCHIVE. ÖZYEĞİN UNIVERSITY, <a
                     class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
-                    href="https://www.ozyegin.edu.tr/en/communication-design">COMMUNICATION DESGIN</a> DEPARTMENT.
+                    href="https://www.ozyegin.edu.tr/en/communication-design">COMMUNICATION DESIGN</a> DEPARTMENT.
             </div>
             <div class="flex gap-8">
                 <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
-                    href="#">Manifesto</a>
-                <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
-                    href="#">About</a>
+                    href="/about.html">About</a>
                 <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
                     href="https://www.alptugan.com">Contact</a>
             </div>
         </div>
     </footer>
+
+    <!-- Upload / Edit Track Dialog -->
+    <dialog id="upload-dialog" class="archive-dialog w-full max-w-xl rounded-xl bg-surface-container text-white border border-white/10 p-0 shadow-2xl">
+        <form id="upload-form" class="p-6 flex flex-col gap-4">
+            <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <h2 id="upload-dialog-title" class="font-headline text-xl font-bold uppercase tracking-tight">Submit Track</h2>
+                <button id="upload-cancel-btn" type="button" class="text-white/50 hover:text-white cursor-pointer">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+
+            <div id="upload-source-tabs" class="grid grid-cols-2 gap-2 p-1 bg-surface-container-highest rounded-lg">
+                <button id="tab-source-file" type="button" class="source-tab active py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Upload Audio File</button>
+                <button id="tab-source-gdrive" type="button" class="source-tab py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Google Drive Link</button>
+            </div>
+
+            <div id="source-file-panel">
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-audio-input">Audio File (WAV, MP3, FLAC, OGG, M4A)</label>
+                <input id="track-audio-input" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.aiff"
+                    class="w-full text-sm text-white/80 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-bold file:uppercase file:bg-primary file:text-black hover:file:brightness-110 cursor-pointer" />
+            </div>
+
+            <div id="source-gdrive-panel" class="hidden">
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-gdrive-input">Google Drive Share URL</label>
+                <input id="track-gdrive-input" type="url" placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
+                    class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                <p class="text-[11px] text-white/45 mt-1">Set sharing to "Anyone with the link" so the server can archive a copy into RustFS.</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-title-input">Title *</label>
+                    <input id="track-title-input" type="text" required maxlength="140" placeholder="e.g. Kadıköy Pier Soundscape"
+                        class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                </div>
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-year-input">Year</label>
+                    <input id="track-year-input" type="number" min="1990" max="2100"
+                        class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-tags-input">Tags (comma-separated)</label>
+                <input id="track-tags-input" type="text" placeholder="Music Concrete, Soundscape"
+                    class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                <div id="suggested-tags" class="flex flex-wrap gap-1.5 mt-2"></div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-desc-input">Notes / Concept (optional)</label>
+                <textarea id="track-desc-input" rows="2" maxlength="1000" placeholder="Brief recording setup or conceptual notes..."
+                    class="archive-input w-full rounded-md px-3.5 py-2 text-sm"></textarea>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-cover-input">Cover Image (optional, JPG/PNG/WebP)</label>
+                <input id="track-cover-input" type="file" accept="image/jpeg,image/png,image/webp"
+                    class="w-full text-xs text-white/70 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-bold file:bg-white/10 file:text-white cursor-pointer" />
+            </div>
+
+            <label id="admin-publish-wrap" class="hidden flex items-center gap-2 text-xs text-white/80 cursor-pointer">
+                <input id="track-publish-immediately" type="checkbox" class="accent-primary" />
+                <span>Publish immediately (skip approval queue)</span>
+            </label>
+
+            <div id="upload-progress-wrap" class="hidden">
+                <div class="flex justify-between text-xs text-white/70 mb-1">
+                    <span id="upload-progress-text">Uploading 0%</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div id="upload-progress-bar" class="h-full bg-primary transition-all duration-150" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-3 pt-2 border-t border-white/10">
+                <button type="button" onclick="document.getElementById('upload-dialog').close()"
+                    class="px-4 py-2 rounded-md bg-white/5 hover:bg-white/10 text-xs font-bold uppercase tracking-wider cursor-pointer">Cancel</button>
+                <button id="upload-submit-btn" type="submit"
+                    class="px-5 py-2 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer disabled:opacity-50">Submit Track</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Profile Settings Dialog -->
+    <dialog id="profile-dialog" class="archive-dialog w-full max-w-md rounded-xl bg-surface-container text-white border border-white/10 p-0 shadow-2xl">
+        <form id="profile-form" class="p-6 flex flex-col gap-4">
+            <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <div>
+                    <h2 class="font-headline text-lg font-bold uppercase">Your Profile</h2>
+                    <p id="profile-email" class="text-xs text-white/50"></p>
+                </div>
+                <button id="profile-cancel-btn" type="button" class="text-white/50 hover:text-white cursor-pointer">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+
+            <div class="flex items-center gap-4">
+                <div id="profile-avatar-slot" class="hidden w-14 h-14 rounded-full overflow-hidden border border-white/15 flex-shrink-0"></div>
+                <div class="flex-1">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="profile-avatar">Avatar Image</label>
+                    <input id="profile-avatar" type="file" accept="image/jpeg,image/png,image/webp"
+                        class="w-full text-xs text-white/70 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-bold file:bg-white/10 file:text-white cursor-pointer" />
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="profile-name">Display Name *</label>
+                <input id="profile-name" type="text" required maxlength="80" class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="profile-bio">Bio</label>
+                <textarea id="profile-bio" rows="3" maxlength="500" placeholder="Sound interests, instruments, DAW workflow..."
+                    class="archive-input w-full rounded-md px-3.5 py-2 text-sm"></textarea>
+            </div>
+
+            <div class="flex items-center justify-between pt-2 border-t border-white/10">
+                <button id="logout-btn" type="button" class="px-3.5 py-2 rounded-md bg-red-500/15 text-red-300 hover:bg-red-500/25 text-xs font-bold uppercase tracking-wider cursor-pointer">Sign Out</button>
+                <button type="submit" class="px-5 py-2 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer">Save Profile</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Admin Reject Note Dialog -->
+    <dialog id="reject-dialog" class="archive-dialog w-full max-w-md rounded-xl bg-surface-container text-white border border-white/10 p-0 shadow-2xl">
+        <form id="reject-form" class="p-6 flex flex-col gap-4">
+            <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <h2 class="font-headline text-lg font-bold uppercase">Request Revision</h2>
+                <button id="reject-cancel-btn" type="button" class="text-white/50 hover:text-white cursor-pointer">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="reject-note-input">Instructor Note (shown to student)</label>
+                <textarea id="reject-note-input" rows="3" maxlength="500" placeholder="e.g. Please trim silence at the beginning or fix Drive sharing."
+                    class="archive-input w-full rounded-md px-3.5 py-2 text-sm"></textarea>
+            </div>
+            <div class="flex justify-end gap-3">
+                <button type="button" onclick="document.getElementById('reject-dialog').close()"
+                    class="px-4 py-2 rounded-md bg-white/5 hover:bg-white/10 text-xs font-bold uppercase tracking-wider cursor-pointer">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-md bg-amber-500 text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer">Send Note</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Dev Login Dialog (only used when DEV_AUTH_BYPASS=true) -->
+    <dialog id="dev-login-dialog" class="archive-dialog w-full max-w-sm rounded-xl bg-surface-container text-white border border-white/10 p-0 shadow-2xl">
+        <form id="dev-login-form" class="p-6 flex flex-col gap-4">
+            <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <h2 class="font-headline text-lg font-bold uppercase">Dev Sign-In</h2>
+                <button id="dev-login-cancel-btn" type="button" class="text-white/50 hover:text-white cursor-pointer">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="dev-login-email">Email</label>
+                <input id="dev-login-email" type="email" required value="student@ozu.edu.tr" class="archive-input w-full rounded-md px-3 py-2 text-sm" />
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="dev-login-name">Name</label>
+                <input id="dev-login-name" type="text" required value="Test Student" class="archive-input w-full rounded-md px-3 py-2 text-sm" />
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="dev-login-role">Role</label>
+                <select id="dev-login-role" class="archive-input w-full rounded-md px-3 py-2 text-sm">
+                    <option value="student">Student</option>
+                    <option value="admin">Instructor (Admin)</option>
+                </select>
+            </div>
+            <button type="submit" class="px-4 py-2 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider cursor-pointer">Sign In</button>
+        </form>
+    </dialog>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="fixed bottom-6 right-6 z-[60] flex flex-col gap-2"></div>
 
     <script type="module" src="/src/main.js"></script>
 </body>

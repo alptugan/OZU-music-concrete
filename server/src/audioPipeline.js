@@ -1,0 +1,391 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+
+/**
+ * Extract Google Drive file ID from supported Google Drive URL formats.
+ * Rejects any non-Google-Drive URL to prevent SSRF.
+ */
+export function extractGDriveFileId(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return null;
+    let parsed;
+    try {
+        parsed = new URL(rawUrl.trim());
+    } catch {
+        return null;
+    }
+
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "drive.google.com" && host !== "drive.usercontent.google.com") {
+        return null;
+    }
+
+    const fileMatch = parsed.pathname.match(/^\/file\/d\/([\w-]+)/);
+    if (fileMatch) return fileMatch[1];
+
+    const idParam = parsed.searchParams.get("id");
+    if (idParam && /^[\w-]+$/.test(idParam)) {
+        return idParam;
+    }
+
+    return null;
+}
+
+function extFromContentDisposition(header) {
+    if (!header) return null;
+    const match = /filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i.exec(header);
+    if (!match) return null;
+    const ext = path.extname(match[1].trim()).toLowerCase();
+    return ext && /^\.[a-z0-9]{2,5}$/.test(ext) ? ext : null;
+}
+
+function extFromMimeType(mime) {
+    const clean = (mime || "").split(";")[0].trim().toLowerCase();
+    switch (clean) {
+        case "audio/mpeg":
+        case "audio/mp3":
+            return ".mp3";
+        case "audio/wav":
+        case "audio/x-wav":
+        case "audio/wave":
+            return ".wav";
+        case "audio/flac":
+        case "audio/x-flac":
+            return ".flac";
+        case "audio/ogg":
+            return ".ogg";
+        case "audio/mp4":
+        case "audio/x-m4a":
+            return ".m4a";
+        case "audio/aac":
+            return ".aac";
+        case "audio/aiff":
+        case "audio/x-aiff":
+            return ".aiff";
+        case "audio/webm":
+            return ".webm";
+        default:
+            return null;
+    }
+}
+
+/**
+ * Download an audio file from a shared Google Drive link to destPath.
+ */
+export async function downloadFromGDrive(gdriveUrl, destPath, maxBytes) {
+    const fileId = extractGDriveFileId(gdriveUrl);
+    if (!fileId) {
+        throw new Error("Invalid Google Drive URL.");
+    }
+
+    const downloadUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5 * 60 * 1000);
+
+    try {
+        const response = await fetch(downloadUrl, {
+            method: "GET",
+            redirect: "follow",
+            signal: controller.signal,
+            headers: {
+                "User-Agent":
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            },
+        });
+
+        if (!response.ok) {
+            throw new Error(`Google Drive returned HTTP ${response.status}. Check link sharing permissions.`);
+        }
+
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        if (contentType.includes("text/html")) {
+            throw new Error(
+                "Could not download file from Google Drive. Make sure link sharing is set to 'Anyone with the link'.",
+            );
+        }
+
+        const declaredLength = Number(response.headers.get("content-length") || 0);
+        if (declaredLength > maxBytes) {
+            throw new Error(`Google Drive file exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB upload limit.`);
+        }
+
+        if (!response.body) {
+            throw new Error("Google Drive returned an empty response body.");
+        }
+
+        let received = 0;
+        const out = fs.createWriteStream(destPath);
+        const nodeReadable = Readable.fromWeb(response.body);
+
+        await new Promise((resolve, reject) => {
+            nodeReadable.on("data", (chunk) => {
+                received += chunk.length;
+                if (received > maxBytes) {
+                    controller.abort();
+                    out.destroy();
+                    reject(
+                        new Error(
+                            `Google Drive file exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB upload limit.`,
+                        ),
+                    );
+                }
+            });
+            nodeReadable.on("error", reject);
+            out.on("error", reject);
+            out.on("finish", resolve);
+            nodeReadable.pipe(out);
+        });
+
+        const ext =
+            extFromContentDisposition(response.headers.get("content-disposition")) ||
+            extFromMimeType(contentType) ||
+            ".audio";
+        return { ext, size: received };
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+function runCommand(bin, args) {
+    return new Promise((resolve, reject) => {
+        const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+        const stdoutChunks = [];
+        const stderrChunks = [];
+
+        proc.stdout.on("data", (d) => stdoutChunks.push(d));
+        proc.stderr.on("data", (d) => stderrChunks.push(d));
+        proc.on("error", reject);
+        proc.on("close", (code) => {
+            const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+            const stderr = Buffer.concat(stderrChunks).toString("utf8");
+            if (code !== 0) {
+                reject(new Error(`${bin} exited with code ${code}: ${stderr.trim().slice(-400)}`));
+                return;
+            }
+            resolve({ stdout, stderr });
+        });
+    });
+}
+
+/**
+ * Inspect media file via ffprobe to verify it contains valid audio and get duration.
+ */
+export async function probeAudio(filePath) {
+    const { stdout } = await runCommand("ffprobe", [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration:stream=codec_type",
+        "-of",
+        "json",
+        filePath,
+    ]);
+
+    let info;
+    try {
+        info = JSON.parse(stdout);
+    } catch {
+        throw new Error("Could not parse audio metadata.");
+    }
+
+    const streams = Array.isArray(info.streams) ? info.streams : [];
+    const hasAudio = streams.some((s) => s.codec_type === "audio");
+    if (!hasAudio) {
+        throw new Error("Uploaded file does not contain a valid audio stream.");
+    }
+
+    const duration = Number(info.format?.duration);
+    if (!Number.isFinite(duration) || duration <= 0) {
+        throw new Error("Audio duration could not be determined.");
+    }
+
+    return { duration };
+}
+
+/**
+ * Transcode input audio to CBR 192 kbps MP3 for instant range-seekable streaming.
+ */
+export async function transcodeToStreamMp3(inputPath, outputPath) {
+    await runCommand("ffmpeg", [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        inputPath,
+        "-vn",
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "192k",
+        "-write_xing",
+        "1",
+        outputPath,
+    ]);
+}
+
+/**
+ * Compute normalized waveform peak bars from an audio file using ffmpeg PCM pipe.
+ */
+export async function computeWaveformPeaks(inputPath, numBars = 400) {
+    return new Promise((resolve, reject) => {
+        const proc = spawn(
+            "ffmpeg",
+            ["-v", "error", "-i", inputPath, "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"],
+            { stdio: ["ignore", "pipe", "pipe"] },
+        );
+
+        const pcmChunks = [];
+        const stderrChunks = [];
+
+        proc.stdout.on("data", (d) => pcmChunks.push(d));
+        proc.stderr.on("data", (d) => stderrChunks.push(d));
+        proc.on("error", reject);
+        proc.on("close", (code) => {
+            if (code !== 0) {
+                const stderr = Buffer.concat(stderrChunks).toString("utf8");
+                reject(new Error(`ffmpeg peaks extraction failed (${code}): ${stderr.trim()}`));
+                return;
+            }
+
+            const buffer = Buffer.concat(pcmChunks);
+            const totalSamples = Math.floor(buffer.length / 2);
+            if (totalSamples === 0) {
+                reject(new Error("Audio produced no PCM samples."));
+                return;
+            }
+
+            const bars = Math.min(numBars, totalSamples);
+            const samplesPerBar = totalSamples / bars;
+            const rawPeaks = new Array(bars).fill(0);
+            let maxPeak = 0;
+
+            for (let b = 0; b < bars; b++) {
+                const start = Math.floor(b * samplesPerBar);
+                const end = Math.min(totalSamples, Math.floor((b + 1) * samplesPerBar));
+                let peak = 0;
+                for (let i = start; i < end; i++) {
+                    const sample = Math.abs(buffer.readInt16LE(i * 2)) / 32768;
+                    if (sample > peak) peak = sample;
+                }
+                rawPeaks[b] = peak;
+                if (peak > maxPeak) maxPeak = peak;
+            }
+
+            const scale = maxPeak > 0 ? 1 / maxPeak : 1;
+            const normalized = rawPeaks.map((p) => Math.round(p * scale * 1000) / 1000);
+            resolve(normalized);
+        });
+    });
+}
+
+class JobQueue {
+    constructor(concurrency = 2) {
+        this.concurrency = concurrency;
+        this.active = 0;
+        this.queue = [];
+    }
+
+    enqueue(fn) {
+        return new Promise((resolve, reject) => {
+            this.queue.push({ fn, resolve, reject });
+            this.#drain();
+        });
+    }
+
+    #drain() {
+        while (this.active < this.concurrency && this.queue.length > 0) {
+            const job = this.queue.shift();
+            this.active++;
+            Promise.resolve()
+                .then(() => job.fn())
+                .then(job.resolve, job.reject)
+                .finally(() => {
+                    this.active--;
+                    this.#drain();
+                });
+        }
+    }
+}
+
+const defaultQueue = new JobQueue(2);
+
+/**
+ * Process a track's audio synchronously (awaitable) or enqueue in the background queue.
+ */
+export async function processTrackAudioNow({
+    trackId,
+    localInputPath = null,
+    originalExt = ".audio",
+    gdriveUrl = null,
+    maxBytes = 200 * 1024 * 1024,
+    storage,
+    db,
+}) {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), `ozu-track-${trackId}-`));
+    try {
+        let inputPath = localInputPath;
+        let ext = originalExt && originalExt.startsWith(".") ? originalExt.toLowerCase() : `.${originalExt || "audio"}`;
+
+        if (!inputPath && gdriveUrl) {
+            const downloadedPath = path.join(workDir, "gdrive-source");
+            const dl = await downloadFromGDrive(gdriveUrl, downloadedPath, maxBytes);
+            inputPath = downloadedPath;
+            ext = dl.ext;
+        }
+
+        if (!inputPath) {
+            throw new Error("No audio file or Google Drive link provided.");
+        }
+
+        const { duration } = await probeAudio(inputPath);
+        if (ext === ".audio") ext = ".wav";
+
+        const originalKey = `originals/${trackId}${ext}`;
+        await storage.putFile(originalKey, inputPath);
+
+        const streamPath = path.join(workDir, "stream.mp3");
+        await transcodeToStreamMp3(inputPath, streamPath);
+
+        const streamKey = `stream/${trackId}.mp3`;
+        await storage.putFile(streamKey, streamPath, "audio/mpeg");
+
+        const peaks = await computeWaveformPeaks(streamPath, 400);
+
+        const track = db.getTrackById(trackId);
+        if (!track) return null; // Track was deleted while processing
+
+        return db.markTrackProcessed(trackId, {
+            originalKey,
+            streamKey,
+            duration,
+            peaks,
+            status: track.target_status || "pending",
+        });
+    } catch (err) {
+        if (db.getTrackById(trackId)) {
+            db.markTrackFailed(trackId, err?.message || "Audio processing failed");
+        }
+        throw err;
+    } finally {
+        if (localInputPath) {
+            await fsp.rm(localInputPath, { force: true }).catch(() => {});
+        }
+        await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+}
+
+export function enqueueTrackProcessing(params) {
+    return defaultQueue
+        .enqueue(() => processTrackAudioNow(params))
+        .catch((err) => {
+            console.error(`[audioPipeline] Track ${params.trackId} processing error:`, err.message);
+        });
+}
