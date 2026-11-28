@@ -146,6 +146,14 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     req.user.role === "admin" &&
                     (req.body?.publishImmediately === "true" || req.body?.publishImmediately === true);
 
+                let clientLufs = null;
+                if (req.body?.clientLufs !== undefined && req.body?.clientLufs !== "") {
+                    const parsedLufs = Number(req.body.clientLufs);
+                    if (Number.isFinite(parsedLufs) && parsedLufs >= -70 && parsedLufs <= 0) {
+                        clientLufs = Math.round(parsedLufs * 10) / 10;
+                    }
+                }
+
                 const track = db.createTrack({
                     userId: req.user.id,
                     artistName: req.user.name,
@@ -155,6 +163,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     tags,
                     originalFilename: audioFile ? audioFile.originalname : null,
                     sourceGdriveUrl: audioFile ? null : gdriveUrl,
+                    lufsIntegrated: clientLufs,
                     targetStatus: publishImmediately ? "approved" : "pending",
                 });
 

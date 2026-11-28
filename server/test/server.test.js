@@ -5,7 +5,9 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { buildGoogleAuthUrl, createSessionToken, isAllowedOzuAccount, SESSION_COOKIE } from "../src/auth.js";
+import { createDb } from "../src/db.js";
 import { createApp } from "../src/index.js";
 
 function createTestWav(filePath) {
@@ -179,6 +181,10 @@ test("end-to-end archive workflow: auth, profile, upload, ffmpeg peaks, range st
     assert.ok(processedTrack.duration >= 1.8 && processedTrack.duration <= 2.3);
     assert.ok(Array.isArray(processedTrack.peaks) && processedTrack.peaks.length > 50);
     assert.ok(processedTrack.peaks.every((p) => p >= 0 && p <= 1));
+    assert.equal(typeof processedTrack.lufs, "number");
+    assert.ok(processedTrack.lufs < 0 && processedTrack.lufs > -60);
+    assert.equal(typeof processedTrack.truePeak, "number");
+    assert.equal(typeof processedTrack.lufsRange, "number");
 
     // 7. Public cannot list or stream pending track
     const publicBeforeApprove = await anon.json("/api/tracks");
@@ -227,6 +233,27 @@ test("end-to-end archive workflow: auth, profile, upload, ffmpeg peaks, range st
     assert.equal(pubTrack.title, "Bosphorus Ferry Drone");
     assert.equal(pubTrack.original_key, undefined);
     assert.equal(pubTrack.sourceGdriveUrl, undefined);
+    assert.equal(typeof pubTrack.lufs, "number");
+
+    // Admin users list includes track stats & isImported flag
+    const adminUsersRes = await admin.json("/api/admin/users");
+    assert.equal(adminUsersRes.res.status, 200);
+    assert.equal(adminUsersRes.data.users.length, 2);
+    const stuRow = adminUsersRes.data.users.find((u) => u.email === "ayse.yilmaz@ozu.edu.tr");
+    assert.equal(stuRow.approvedTracks, 1);
+    assert.equal(stuRow.totalTracks, 1);
+    assert.equal(stuRow.isImported, false);
+
+    // Backfill LUFS measures tracks with NULL lufs_integrated
+    db.updateTrackLoudness(trackId, { lufsIntegrated: null, lufsRange: null, truePeakDb: null });
+    assert.equal(db.getTrackById(trackId).lufs_integrated, null);
+    const backfillRes = await admin.json("/api/admin/tracks/backfill-lufs", { method: "POST" });
+    assert.equal(backfillRes.res.status, 200);
+    assert.equal(backfillRes.data.queued, 1);
+    await pollUntil(async () => {
+        const row = db.getTrackById(trackId);
+        return typeof row.lufs_integrated === "number" ? row : null;
+    });
 
     const anonStreamApproved = await anon.fetch(`/api/tracks/${trackId}/stream`, {
         headers: { Range: "bytes=0-511" },
@@ -362,4 +389,58 @@ test("API responses include strict no-store CDN headers and session cookies reje
     });
     const validData = await validRes.json();
     assert.equal(validData.user?.email, "student1@ozu.edu.tr");
+});
+
+test("createDb idempotently migrates legacy tracks table missing LUFS columns", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-sonic-migrate-test-"));
+    const dbPath = path.join(tmpDir, "legacy.db");
+    t.after(async () => {
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            google_sub TEXT UNIQUE,
+            email TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            bio TEXT DEFAULT '',
+            avatar_key TEXT,
+            avatar_url TEXT,
+            role TEXT NOT NULL DEFAULT 'student',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            artist_name TEXT NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            year INTEGER,
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            original_key TEXT,
+            original_filename TEXT,
+            stream_key TEXT,
+            cover_key TEXT,
+            source_gdrive_url TEXT,
+            duration REAL,
+            peaks_json TEXT,
+            status TEXT NOT NULL DEFAULT 'processing',
+            target_status TEXT NOT NULL DEFAULT 'pending',
+            review_note TEXT DEFAULT '',
+            error_message TEXT DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+    `);
+    legacy.close();
+
+    const migrated = createDb(dbPath);
+    const cols = new Set(migrated.raw.prepare("PRAGMA table_info(tracks)").all().map((c) => c.name));
+    assert.equal(cols.has("lufs_integrated"), true);
+    assert.equal(cols.has("lufs_range"), true);
+    assert.equal(cols.has("true_peak_db"), true);
+    migrated.close();
 });

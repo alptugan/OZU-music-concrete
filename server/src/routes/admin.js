@@ -1,6 +1,6 @@
 import express from "express";
 import path from "node:path";
-import { enqueueTrackProcessing } from "../audioPipeline.js";
+import { enqueueLoudnessBackfill, enqueueTrackProcessing } from "../audioPipeline.js";
 
 const VALID_STATUSES = new Set(["processing", "pending", "approved", "rejected", "failed"]);
 
@@ -116,11 +116,22 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         }
     });
 
+    router.post("/tracks/backfill-lufs", (_req, res) => {
+        const missing = db.listTracksMissingLufs();
+        for (const track of missing) {
+            enqueueLoudnessBackfill({ track, storage, db });
+        }
+        res.json({ queued: missing.length });
+    });
+
     router.get("/users", (_req, res) => {
         const users = db.listUsersWithStats().map((u) => ({
             ...db.formatUserSelf(u),
+            isImported: Boolean(!u.google_sub && String(u.email || "").endsWith("@imported.ozu.local")),
             totalTracks: u.total_tracks,
             approvedTracks: u.approved_tracks,
+            pendingTracks: u.pending_tracks,
+            rejectedTracks: u.rejected_tracks,
         }));
         res.json({ users });
     });

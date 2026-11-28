@@ -1,72 +1,124 @@
-# Deploying ÖZÜ Sonic Chamber (Coolify + RustFS + Google OAuth)
+# Deployment Guide — RustFS + Coolify (v4.7.9+) + Cloudflare Tunnel + GitHub
 
-This archive runs as a single Node.js 24 container serving the Vite frontend, REST/streaming API, SQLite database, and `ffmpeg` audio processor, backed by your S3-compatible **RustFS** instance.
-
----
-
-## 1. Create Google Cloud OAuth 2.0 Credentials
-
-1. Open [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials).
-2. If you haven't already, configure the **OAuth consent screen**:
-   - Choose **External** (or **Internal** if creating under the OZU Workspace org).
-   - App name: `ÖZÜ Sonic Chamber`
-   - Scopes: `openid`, `email`, `profile`
-   - Note: Even with External, the backend enforces `hd` + email domain matching `ozu.edu.tr` / `ozyegin.edu.tr` (plus `ADMIN_EMAILS`).
-3. Create **Credentials → OAuth client ID → Web application**:
-   - **Authorized JavaScript origins:** `https://sonic.alptugan.com` (replace with your chosen subdomain)
-   - **Authorized redirect URIs:** `https://sonic.alptugan.com/api/auth/google/callback`
-4. Save the **Client ID** and **Client Secret**.
+Reusable step-by-step setup guide for deploying **COD SONIC CHAMBER** (or any similar app using this stack) on a home server with a **dynamic IP**.
 
 ---
 
-## 2. Configure Coolify
+## 1. Google Cloud OAuth 2.0 Setup
 
-1. In Coolify, create a **New Resource → Application → Public/Private Repository** pointing to your GitHub repo (`main` branch).
-2. **Build Pack:** Select **Dockerfile** (uses `/Dockerfile` at the repo root).
-3. **Domain:** Set your subdomain (e.g., `https://sonic.alptugan.com`). Coolify manages TLS automatically.
-4. **Port:** Set **Ports Exposes** to `3000`.
-5. **Persistent Storage:** Add a volume mount:
-   - Destination path inside container: `/data`
-   - (This persists `/data/archive.db` SQLite database across container rebuilds.)
-6. **Environment Variables:** Copy from [.env.example](.env.example):
-   - `APP_URL=https://sonic.alptugan.com`
-   - `SESSION_SECRET=` generate with `openssl rand -hex 32`
-   - `GOOGLE_CLIENT_ID=...`
-   - `GOOGLE_CLIENT_SECRET=...`
-   - `ALLOWED_DOMAINS=ozu.edu.tr,ozyegin.edu.tr`
-   - `ADMIN_EMAILS=your.email@ozyegin.edu.tr`
-   - `STORAGE_DRIVER=s3`
-   - `S3_ENDPOINT=` your RustFS S3 API endpoint (use the internal Docker/Coolify service URL if on the same network, e.g. `http://rustfs:9000`, or its HTTPS URL)
-   - `S3_BUCKET=ozu-sonic-chamber` (created automatically on startup if missing)
-   - `S3_ACCESS_KEY_ID=` / `S3_SECRET_ACCESS_KEY=`
-   - `S3_FORCE_PATH_STYLE=true`
-7. Deploy!
+1. Open [Google Cloud Console → Google Auth Platform](https://console.cloud.google.com/auth).
+2. **Branding / OAuth Consent Screen:**
+   - App name: `COD SONIC CHAMBER`
+   - User type: **External** (works across `@ozu.edu.tr` and `@ozyegin.edu.tr` domains; domain restriction is enforced on our backend).
+3. **Audience:**
+   - Click **Publish App** so all students can sign in without adding each email to Test Users. *(Only basic `openid email profile` scopes are used, so publishing is instant.)*
+4. **Clients → Create OAuth Client ID → Web application:**
+   - **Authorized JavaScript origins:** `https://codsonic.alptugan.com`
+   - **Authorized redirect URIs:** `https://codsonic.alptugan.com/api/auth/google/callback`
+   - Save the **Client ID** and **Client Secret**.
 
 ---
 
-## 3. Migrate Existing Tracks from `songs.json` into RustFS
+## 2. RustFS Access Keys
 
-Once the container is running, open the **Terminal** in Coolify for this application and run the one-time migration script:
+1. Open your RustFS web console → **Identity → Access Keys → + Add Access Key**.
+2. Give it a name (e.g., `cod-sonic-chamber`), leave Expiration blank, and create it.
+3. Copy **Access Key** (`S3_ACCESS_KEY_ID`) and **Secret Key** (`S3_SECRET_ACCESS_KEY`).
+4. Note your **S3 API port** (default **`9000`**, *not* the web console port) and your server's LAN IP (e.g., `http://192.168.1.6:9000`).
+   > **Tip:** Reserve static LAN IPs in your router's DHCP settings for your Coolify/RustFS server(s). Always use the local `http://192.168.x.x:9000` URL for `S3_ENDPOINT`—not a Cloudflare-tunneled HTTPS URL—to avoid Cloudflare's 100 MB upload cap.
+
+---
+
+## 3. Coolify v4.7+ One-Time Server & GitHub App Setup
+
+Skip this section if you already connected your GitHub App to Coolify.
+
+1. **Set Coolify's public URL** (critical on dynamic IPs so GitHub webhooks don't point to an old IP):
+   - Coolify sidebar → **Settings → General → URL**: set `https://coolify.damp-server.org` and save.
+2. **Connect GitHub App** (for private repos & auto-deploy on push):
+   - Coolify sidebar → **Integrations → + Add GitHub App** (or inside a project → Private Repository with GitHub App).
+   - Pick **`https://coolify.damp-server.org`** as the **Instance endpoint**.
+   - Click **Register With GitHub**, then **Install** on your repository (`alptugan/OZU-music-concrete`).
+
+---
+
+## 4. Create & Configure the Coolify Application
+
+1. **Projects → + New Project** → **+ New Resource → Private Repository (with GitHub App)** → select `alptugan/OZU-music-concrete` (`main`).
+2. **General:**
+   - **Build strategy:** **`Dockerfile`**
+   - **Base directory:** `/`
+   - **Dockerfile location:** `/Dockerfile`
+   - **Public access → Domains:** **`http://codsonic.alptugan.com`**
+     > **Important:** Use **`http://`**, *not* `https://`. Cloudflare Tunnel terminates HTTPS at the edge and sends plain HTTP to Coolify's Traefik proxy on port `80`.
+   - **Internal access → Exposed ports:** **`3000`**
+3. **Persistent Storage** (left sidebar under Environment Variables):
+   - **+ Add Mount → Volume Mount**
+   - **Destination Path:** **`/data`** *(persists SQLite `/data/archive.db` across redeploys!)*
+4. **Environment Variables** (top **Production** section—Coolify lists **Preview deployments** separately below):
+   ```env
+   PORT=3000
+   DATA_DIR=/data
+   APP_URL=https://codsonic.alptugan.com
+   SESSION_SECRET=<generate with: openssl rand -hex 32>
+   GOOGLE_CLIENT_ID=<your Google OAuth Client ID>
+   GOOGLE_CLIENT_SECRET=<your Google OAuth Client Secret>
+   ALLOWED_DOMAINS=ozu.edu.tr,ozyegin.edu.tr
+   ADMIN_EMAILS=alp.tugan@ozyegin.edu.tr
+   STORAGE_DRIVER=s3
+   S3_ENDPOINT=http://192.168.1.6:9000
+   S3_REGION=us-east-1
+   S3_BUCKET=ozu-sonic-chamber
+   S3_ACCESS_KEY_ID=<your RustFS access key>
+   S3_SECRET_ACCESS_KEY=<your RustFS secret key>
+   S3_FORCE_PATH_STYLE=true
+   MAX_UPLOAD_MB=95
+   MAX_COVER_MB=10
+   ```
+   > **Gotchas to avoid:**
+   > - Do **not** set `NODE_ENV=production` as a **Build time** variable in Coolify (our [Dockerfile](Dockerfile) already sets `NODE_ENV=production` in the final runtime stage after `vite` builds the frontend; having it active at build time causes `pnpm` to skip `devDependencies`).
+   > - Use `https://` for `APP_URL` even though Coolify's **Domains** field uses `http://`.
+   > - Keep `MAX_UPLOAD_MB=95` when behind Cloudflare Free Tunnel (100 MB request cap). Larger WAV files can be submitted via the **Google Drive Link** tab, which the server downloads directly.
+   > - If any secret contains `$`, disable `$VARIABLES` interpolation on that variable in Coolify.
+
+---
+
+## 5. Cloudflare Tunnel Routing
+
+1. Open [Cloudflare Zero Trust](https://one.dash.cloudflare.com) → **Networks → Tunnels** → select your server's active tunnel.
+2. **Public Hostname → Add a public hostname:**
+   - **Subdomain:** `codsonic`
+   - **Domain:** `alptugan.com`
+   - **Service Type:** `HTTP`
+   - **URL:** `192.168.1.6:80` *(Coolify's Traefik reverse proxy port, not `:8000`)*
+3. Click **Save**.
+
+---
+
+## 6. Deploy, Migrate & Backfill LUFS
+
+1. Click **Deploy** in Coolify and wait for `Healthcheck status: "healthy"`.
+2. Verify `https://codsonic.alptugan.com/api/health` returns `{"ok":true,"storageDriver":"s3"}`.
+3. Open your app's **Terminal** tab in Coolify:
+   - Import initial tracks from `songs.json` (idempotent):
+     ```sh
+     node src/migrate-songs.js
+     ```
+   - Measure LUFS loudness for any existing tracks imported before LUFS support (or click **Measure Missing LUFS** in the Admin UI):
+     ```sh
+     node src/backfill-lufs.js
+     ```
+
+---
+
+## 7. Backups
+
+Code lives on GitHub. Back up your **data** with two periodic host jobs:
 
 ```sh
-node src/migrate-songs.js
+# 1. SQLite online backup (safe while running)
+sqlite3 /path/to/docker/volume/archive.db ".backup '/backups/archive-$(date +%F).db'"
+
+# 2. RustFS bucket mirror
+rclone sync rustfs:ozu-sonic-chamber /backups/ozu-sonic-chamber
 ```
-
-This downloads each Google Drive track in `frontend/public/songs.json` once, archives the untouched original under `originals/` in RustFS, transcodes a fast `192 kbps` MP3 under `stream/`, computes waveform peaks into SQLite, and marks `feed === 1` tracks as `approved` (`feed === 0` tracks stay `pending` in your Review Queue).
-
-The script is idempotent—re-running it skips already-imported tracks.
-
----
-
-## 4. Backups
-
-Code lives on GitHub. Back up your **data** with two lightweight jobs on the host:
-
-1. **SQLite database:** Use SQLite's online backup or Coolify's volume backup on `/data/archive.db`:
-   ```sh
-   sqlite3 /path/to/volume/archive.db ".backup '/backups/archive-$(date +%F).db'"
-   ```
-2. **RustFS bucket:** Sync the RustFS data directory or S3 bucket periodically with `rclone sync`:
-   ```sh
-   rclone sync rustfs:ozu-sonic-chamber /backups/ozu-sonic-chamber
-   ```

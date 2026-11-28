@@ -4,6 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 /**
  * Extract Google Drive file ID from supported Google Drive URL formats.
@@ -207,6 +208,38 @@ export async function probeAudio(filePath) {
 }
 
 /**
+ * Measure EBU R128 integrated loudness (LUFS), loudness range (LRA), and true peak (dBTP).
+ */
+export async function measureLoudness(filePath) {
+    const { stderr } = await runCommand("ffmpeg", [
+        "-nostats",
+        "-i",
+        filePath,
+        "-af",
+        "ebur128=peak=true",
+        "-f",
+        "null",
+        "-",
+    ]);
+
+    const summaryIdx = stderr.lastIndexOf("Summary:");
+    const text = summaryIdx >= 0 ? stderr.slice(summaryIdx) : stderr;
+
+    const parseMetric = (regex) => {
+        const m = regex.exec(text);
+        if (!m) return null;
+        const val = Number(m[1]);
+        return Number.isFinite(val) ? Math.round(val * 10) / 10 : null;
+    };
+
+    const lufsIntegrated = parseMetric(/Integrated loudness:\s*\r?\n\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS/i);
+    const lufsRange = parseMetric(/Loudness range:\s*\r?\n\s*LRA:\s*(-?\d+(?:\.\d+)?)\s*LU/i);
+    const truePeakDb = parseMetric(/True peak:\s*\r?\n\s*Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS/i);
+
+    return { lufsIntegrated, lufsRange, truePeakDb };
+}
+
+/**
  * Transcode input audio to CBR 192 kbps MP3 for instant range-seekable streaming.
  */
 export async function transcodeToStreamMp3(inputPath, outputPath) {
@@ -348,6 +381,13 @@ export async function processTrackAudioNow({
         const { duration } = await probeAudio(inputPath);
         if (ext === ".audio") ext = ".wav";
 
+        let loudness = { lufsIntegrated: null, lufsRange: null, truePeakDb: null };
+        try {
+            loudness = await measureLoudness(inputPath);
+        } catch (lufsErr) {
+            console.warn(`[audioPipeline] LUFS measurement skipped for track ${trackId}: ${lufsErr.message}`);
+        }
+
         const originalKey = `originals/${trackId}${ext}`;
         await storage.putFile(originalKey, inputPath);
 
@@ -367,6 +407,9 @@ export async function processTrackAudioNow({
             streamKey,
             duration,
             peaks,
+            lufsIntegrated: loudness.lufsIntegrated,
+            lufsRange: loudness.lufsRange,
+            truePeakDb: loudness.truePeakDb,
             status: track.target_status || "pending",
         });
     } catch (err) {
@@ -387,5 +430,33 @@ export function enqueueTrackProcessing(params) {
         .enqueue(() => processTrackAudioNow(params))
         .catch((err) => {
             console.error(`[audioPipeline] Track ${params.trackId} processing error:`, err.message);
+        });
+}
+
+/**
+ * Measure and save LUFS for an existing stored track missing loudness metrics.
+ */
+export async function backfillTrackLoudness({ track, storage, db }) {
+    const key = track.original_key || track.stream_key;
+    if (!key) return null;
+
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), `ozu-lufs-${track.id}-`));
+    try {
+        const ext = path.extname(key) || ".mp3";
+        const tempFile = path.join(workDir, `source${ext}`);
+        const obj = await storage.getStream(key, null);
+        await pipeline(obj.stream, fs.createWriteStream(tempFile));
+        const loudness = await measureLoudness(tempFile);
+        return db.updateTrackLoudness(track.id, loudness);
+    } finally {
+        await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+}
+
+export function enqueueLoudnessBackfill(params) {
+    return defaultQueue
+        .enqueue(() => backfillTrackLoudness(params))
+        .catch((err) => {
+            console.error(`[audioPipeline] Track ${params.track.id} LUFS backfill error:`, err.message);
         });
 }

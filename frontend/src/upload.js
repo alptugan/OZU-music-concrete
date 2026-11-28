@@ -3,6 +3,87 @@ import { showToast } from "./auth.js";
 
 const SUGGESTED_TAGS = ["Music Concrete", "Soundscape", "Field Recording", "Acousmatic", "Social", "Political", "Environmental"];
 
+/**
+ * Estimate integrated loudness (LUFS) in-browser using ITU-R BS.1770-4 K-weighting filters.
+ */
+async function measureFileLufsClient(file) {
+    const maxClientBytes = 60 * 1024 * 1024;
+    if (!file || file.size > maxClientBytes) return null;
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!AudioCtx || !OfflineCtx) return null;
+
+    const arrayBuffer = await file.arrayBuffer();
+    const decodeCtx = new AudioCtx();
+    let decoded;
+    try {
+        decoded = await decodeCtx.decodeAudioData(arrayBuffer);
+    } finally {
+        await decodeCtx.close().catch(() => {});
+    }
+
+    const offline = new OfflineCtx(decoded.numberOfChannels, decoded.length, decoded.sampleRate);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+
+    // Stage 1: +4 dB high-shelf at 1500 Hz
+    const shelf = offline.createBiquadFilter();
+    shelf.type = "highshelf";
+    shelf.frequency.value = 1500;
+    shelf.Q.value = Math.SQRT1_2;
+    shelf.gain.value = 4.0;
+
+    // Stage 2: 38 Hz high-pass
+    const hp = offline.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 38;
+    hp.Q.value = 0.5;
+
+    source.connect(shelf);
+    shelf.connect(hp);
+    hp.connect(offline.destination);
+    source.start(0);
+
+    const kWeighted = await offline.startRendering();
+    const blockSamples = Math.max(1, Math.floor(0.4 * kWeighted.sampleRate));
+    const stepSamples = Math.max(1, Math.floor(0.1 * kWeighted.sampleRate));
+
+    const channels = [];
+    for (let ch = 0; ch < kWeighted.numberOfChannels; ch++) {
+        channels.push(kWeighted.getChannelData(ch));
+    }
+
+    const blockEnergies = [];
+    for (let start = 0; start + blockSamples <= kWeighted.length; start += stepSamples) {
+        let sumEnergy = 0;
+        for (let ch = 0; ch < channels.length; ch++) {
+            const data = channels[ch];
+            let sq = 0;
+            for (let i = start; i < start + blockSamples; i++) {
+                sq += data[i] * data[i];
+            }
+            const weight = ch >= 3 ? 1.41 : 1.0;
+            sumEnergy += weight * (sq / blockSamples);
+        }
+        const loudness = -0.691 + 10 * Math.log10(Math.max(sumEnergy, 1e-12));
+        if (loudness > -70) {
+            blockEnergies.push(sumEnergy);
+        }
+    }
+
+    if (blockEnergies.length === 0) return null;
+    const meanAbs = blockEnergies.reduce((a, b) => a + b, 0) / blockEnergies.length;
+    const relThreshold = -0.691 + 10 * Math.log10(Math.max(meanAbs, 1e-12)) - 10;
+
+    const gated = blockEnergies.filter((e) => -0.691 + 10 * Math.log10(Math.max(e, 1e-12)) >= relThreshold);
+    const finalEnergy = gated.length > 0 ? gated.reduce((a, b) => a + b, 0) / gated.length : meanAbs;
+    const lufs = -0.691 + 10 * Math.log10(Math.max(finalEnergy, 1e-12));
+
+    if (!Number.isFinite(lufs)) return null;
+    return Math.round(lufs * 10) / 10;
+}
+
 export function initUploadModal({ getUser, onTrackSaved }) {
     const dialog = document.getElementById("upload-dialog");
     const form = document.getElementById("upload-form");
@@ -17,6 +98,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const gdrivePanel = document.getElementById("source-gdrive-panel");
 
     const audioInput = document.getElementById("track-audio-input");
+    const lufsPreviewEl = document.getElementById("upload-lufs-preview");
     const gdriveInput = document.getElementById("track-gdrive-input");
     const titleInput = document.getElementById("track-title-input");
     const yearInput = document.getElementById("track-year-input");
@@ -34,6 +116,31 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     let mode = "create"; // "create" | "edit"
     let editingTrackId = null;
     let sourceType = "file"; // "file" | "gdrive"
+    let measuredClientLufs = null;
+
+    audioInput?.addEventListener("change", async () => {
+        measuredClientLufs = null;
+        const file = audioInput.files?.[0];
+        if (!file || !lufsPreviewEl) {
+            lufsPreviewEl?.classList.add("hidden");
+            return;
+        }
+        lufsPreviewEl.classList.remove("hidden");
+        lufsPreviewEl.textContent = "Measuring loudness (LUFS)…";
+        try {
+            const lufs = await measureFileLufsClient(file);
+            if (audioInput.files?.[0] !== file) return;
+            if (lufs !== null) {
+                measuredClientLufs = lufs;
+                lufsPreviewEl.textContent = `Estimated loudness: ${lufs.toFixed(1)} LUFS (server verifies via EBU R128)`;
+            } else {
+                lufsPreviewEl.textContent = "Server will measure EBU R128 loudness after upload.";
+            }
+        } catch {
+            if (audioInput.files?.[0] !== file) return;
+            lufsPreviewEl.textContent = "Server will measure EBU R128 loudness after upload.";
+        }
+    });
 
     function setSourceType(next) {
         sourceType = next;
@@ -96,8 +203,10 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     function openCreate() {
         mode = "create";
         editingTrackId = null;
+        measuredClientLufs = null;
         form?.reset();
         resetProgress();
+        lufsPreviewEl?.classList.add("hidden");
         if (heading) heading.textContent = "Submit Track";
         if (submitBtn) submitBtn.textContent = "Submit Track";
         sourceTabs?.classList.remove("hidden");
@@ -117,8 +226,10 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     function openEdit(track) {
         mode = "edit";
         editingTrackId = track.id;
+        measuredClientLufs = null;
         form?.reset();
         resetProgress();
+        lufsPreviewEl?.classList.add("hidden");
         if (heading) heading.textContent = "Edit Track Metadata";
         if (submitBtn) submitBtn.textContent = "Save Changes";
         sourceTabs?.classList.add("hidden");
@@ -177,6 +288,9 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                     return;
                 }
                 formData.append("audio", audioFile);
+                if (measuredClientLufs !== null) {
+                    formData.append("clientLufs", String(measuredClientLufs));
+                }
             } else {
                 const gdriveUrl = gdriveInput.value.trim();
                 if (!gdriveUrl) {

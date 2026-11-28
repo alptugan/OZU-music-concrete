@@ -292,6 +292,14 @@ async function init() {
             myTracksPollTimer = null;
         }
 
+        // Clear players and inactive list DOM so duplicate element IDs never coexist across tabs
+        destroyAllPlayers();
+        if (view !== "feed" && songListEl) songListEl.innerHTML = "";
+        const myListEl = document.getElementById("my-tracks-list");
+        if (view !== "mine" && myListEl) myListEl.innerHTML = "";
+        const adminListEl = document.getElementById("admin-track-list");
+        if (view !== "admin" && adminListEl) adminListEl.innerHTML = "";
+
         currentView = view;
         updateNavStyles(view);
 
@@ -333,6 +341,11 @@ async function init() {
             if (!adminPendingBadge) return;
             adminPendingBadge.textContent = String(count);
             adminPendingBadge.classList.toggle("hidden", count <= 0);
+        },
+        onViewUserProfile: (userId) => {
+            profileUserId = Number(userId);
+            switchView("feed");
+            window.scrollTo({ top: 0, behavior: "smooth" });
         },
     });
 

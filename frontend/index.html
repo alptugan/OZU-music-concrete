@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8" />
     <meta content="width=device-width, initial-scale=1.0" name="viewport" />
-    <title>ÖZÜ Sonic Chamber</title>
+    <title>COD SONIC CHAMBER</title>
     <link
         href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
         rel="stylesheet" />
@@ -15,7 +15,7 @@
     <nav
         class="fixed top-0 w-full z-50 bg-background/80 backdrop-blur-xl border-b border-white/5 flex justify-between items-center px-4 md:px-12 py-4 gap-4">
         <div class="flex items-center gap-4 min-w-0">
-            <a href="/" data-nav="feed" class="text-lg md:text-xl font-black tracking-tight text-primary font-headline uppercase truncate">ÖZÜ Sonic Chamber</a>
+            <a href="/" data-nav="feed" class="text-lg md:text-xl font-black tracking-tight text-primary font-headline uppercase truncate">COD SONIC CHAMBER</a>
         </div>
         <div class="hidden md:flex items-center gap-8">
             <button id="nav-feed" type="button" data-nav="feed"
@@ -24,7 +24,7 @@
                 class="nav-link hidden font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer">My Tracks</button>
             <button id="nav-admin" type="button" data-nav="admin"
                 class="nav-link hidden font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5">
-                <span>Review Queue</span>
+                <span>Admin</span>
                 <span id="admin-pending-badge" class="hidden px-1.5 py-0.5 rounded-full bg-primary text-black text-[10px] font-black">0</span>
             </button>
             <a class="font-medium tracking-tight text-white/60 hover:text-white transition-colors"
@@ -44,7 +44,7 @@
     <div class="md:hidden fixed top-[65px] w-full z-40 bg-background/90 backdrop-blur-lg border-b border-white/5 px-4 py-2 flex items-center gap-4 text-xs font-bold uppercase tracking-wider overflow-x-auto">
         <button type="button" data-nav="feed" class="mobile-nav-link text-primary cursor-pointer">Feed</button>
         <button id="mobile-my-tracks" type="button" data-nav="mine" class="mobile-nav-link hidden text-white/60 cursor-pointer">My Tracks</button>
-        <button id="mobile-admin" type="button" data-nav="admin" class="mobile-nav-link hidden text-white/60 cursor-pointer">Review Queue</button>
+        <button id="mobile-admin" type="button" data-nav="admin" class="mobile-nav-link hidden text-white/60 cursor-pointer">Admin</button>
         <a href="/about.html" class="text-white/60">About</a>
     </div>
 
@@ -53,8 +53,9 @@
         <!-- FEED / PROFILE VIEW -->
         <section id="feed-section">
             <header id="feed-header" class="mb-12">
+                <span class="font-label text-primary font-bold tracking-widest uppercase text-xs mb-3 block">Curated Sound Archive</span>
                 <h1 class="font-headline text-4xl md:text-6xl font-black tracking-tighter mb-4 text-white uppercase">
-                    Curated Sound Archive</h1>
+                    COD SONIC CHAMBER</h1>
                 <p class="text-on-surface-variant max-w-2xl text-lg leading-relaxed">A curated repository of sonic textures,
                     conceptual compositions, and experimental soundscapes created by students in Alp Tuğan's COD 312 Sound
                     Design and COD 412 Sound Projects &amp; Media courses.</p>
@@ -159,18 +160,57 @@
             </div>
         </section>
 
-        <!-- ADMIN REVIEW QUEUE VIEW -->
+        <!-- ADMIN VIEW -->
         <section id="admin-section" class="hidden max-w-5xl">
-            <div class="mb-8">
-                <span class="text-[10px] uppercase tracking-widest font-bold text-primary">Instructor Moderation</span>
-                <h1 class="font-headline text-3xl md:text-5xl font-black tracking-tight text-white uppercase mt-1">Review Queue</h1>
-                <p class="text-on-surface-variant text-sm mt-2">Listen to student submissions, inspect spectrograms, and approve tracks to publish them to the archive.</p>
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                <div>
+                    <span class="text-[10px] uppercase tracking-widest font-bold text-primary">Instructor Moderation</span>
+                    <h1 id="admin-section-title" class="font-headline text-3xl md:text-5xl font-black tracking-tight text-white uppercase mt-1">Review Queue</h1>
+                    <p id="admin-section-subtitle" class="text-on-surface-variant text-sm mt-2">Listen to student submissions, inspect spectrograms, and approve tracks to publish them to the archive.</p>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <button id="admin-backfill-lufs-btn" type="button"
+                        class="hidden px-3.5 py-2 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-primary cursor-pointer">
+                        Measure Missing LUFS
+                    </button>
+                    <div class="inline-flex p-1 rounded-lg bg-surface-container border border-white/10">
+                        <button id="admin-tab-queue" type="button"
+                            class="px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-primary text-black cursor-pointer">
+                            Review Queue
+                        </button>
+                        <button id="admin-tab-users" type="button"
+                            class="px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider text-white/70 hover:text-white cursor-pointer flex items-center gap-1.5">
+                            <span>Users</span>
+                            <span id="admin-users-count" class="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-black">0</span>
+                        </button>
+                    </div>
+                </div>
             </div>
-            <div id="admin-status-tabs" class="flex flex-wrap gap-2 mb-6"></div>
-            <div id="admin-track-list" class="flex flex-col gap-6"></div>
-            <div id="admin-empty" class="hidden text-center py-16 bg-surface-container-low rounded-lg border border-white/5">
-                <span class="material-symbols-outlined text-4xl text-on-surface-variant">check_circle</span>
-                <p class="text-on-surface-variant mt-3">No tracks in this queue.</p>
+
+            <div id="admin-queue-panel">
+                <div id="admin-status-tabs" class="flex flex-wrap gap-2 mb-6"></div>
+                <div id="admin-track-list" class="flex flex-col gap-6"></div>
+                <div id="admin-empty" class="hidden text-center py-16 bg-surface-container-low rounded-lg border border-white/5">
+                    <span class="material-symbols-outlined text-4xl text-on-surface-variant">check_circle</span>
+                    <p class="text-on-surface-variant mt-3">No tracks in this queue.</p>
+                </div>
+            </div>
+
+            <div id="admin-users-panel" class="hidden">
+                <div class="flex flex-col sm:flex-row gap-3 justify-between items-stretch sm:items-center mb-6">
+                    <input id="admin-users-search" type="text" placeholder="Filter by name or email..."
+                        class="archive-input rounded-md px-3.5 py-2 text-sm sm:w-72" />
+                    <div id="admin-users-filter-tabs" class="flex gap-2">
+                        <button type="button" data-user-filter="all" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-primary text-black cursor-pointer">All</button>
+                        <button type="button" data-user-filter="registered" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-surface-container text-white/70 border border-white/10 cursor-pointer">Google OZU</button>
+                        <button type="button" data-user-filter="imported" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-surface-container text-white/70 border border-white/10 cursor-pointer">Imported</button>
+                    </div>
+                </div>
+                <div id="admin-users-list" class="flex flex-col gap-3"></div>
+                <div id="admin-users-empty" class="hidden text-center py-16 bg-surface-container-low rounded-lg border border-white/5">
+                    <span class="material-symbols-outlined text-4xl text-on-surface-variant">group</span>
+                    <p class="text-on-surface-variant mt-3">No users match this filter.</p>
+                </div>
             </div>
         </section>
     </main>
@@ -211,6 +251,7 @@
                 <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-audio-input">Audio File (WAV, MP3, FLAC, OGG, M4A)</label>
                 <input id="track-audio-input" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.aiff"
                     class="w-full text-sm text-white/80 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-bold file:uppercase file:bg-primary file:text-black hover:file:brightness-110 cursor-pointer" />
+                <div id="upload-lufs-preview" class="hidden mt-2 px-3 py-1.5 rounded bg-white/5 border border-white/10 text-xs font-mono text-primary"></div>
             </div>
 
             <div id="source-gdrive-panel" class="hidden">

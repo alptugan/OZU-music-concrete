@@ -97,6 +97,21 @@ export function renderSongCard(song, container, options = {}) {
     const canPlay = Boolean(song.streamUrl) && song.status !== "processing" && song.status !== "failed";
     const durationText = Number.isFinite(song.duration) && song.duration > 0 ? formatTime(song.duration) : "&mdash;";
 
+    const hasLufs = typeof song.lufs === "number" && Number.isFinite(song.lufs);
+    const lufsParts = hasLufs ? [`Integrated: ${song.lufs.toFixed(1)} LUFS`] : [];
+    if (typeof song.truePeak === "number" && Number.isFinite(song.truePeak)) {
+        lufsParts.push(`True Peak: ${song.truePeak.toFixed(1)} dBFS`);
+    }
+    if (typeof song.lufsRange === "number" && Number.isFinite(song.lufsRange)) {
+        lufsParts.push(`LRA: ${song.lufsRange.toFixed(1)} LU`);
+    }
+    const isHotPeak = typeof song.truePeak === "number" && song.truePeak > -0.1;
+    const lufsBadgeHtml = hasLufs
+        ? `<span title="${escapeHtml(lufsParts.join(" · "))}" class="px-2 py-0.5 rounded bg-surface-container-highest border ${
+              isHotPeak ? "border-amber-500/40 text-amber-300" : "border-white/10 text-white/70"
+          } text-[11px] font-mono">${song.lufs.toFixed(1)} LUFS</span>`
+        : "";
+
     const waveformSection = canPlay
         ? `
         <div id="${idPrefix}waveform-${song.id}" class="waveform-container">
@@ -193,6 +208,7 @@ export function renderSongCard(song, container, options = {}) {
             canPlay
                 ? `
           <div class="flex items-center gap-3 text-on-surface-variant">
+            ${lufsBadgeHtml}
             <span id="${idPrefix}time-${song.id}" class="text-xs font-mono">0:00</span>
             <span class="text-xs text-white/20">/</span>
             <span id="${idPrefix}duration-${song.id}" class="text-xs font-mono">${durationText}</span>

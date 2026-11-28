@@ -57,15 +57,108 @@ function pauseOthers(songId) {
     });
 }
 
+function getEffectiveDuration(song, ws) {
+    if (Number.isFinite(song.duration) && song.duration > 0) {
+        return song.duration;
+    }
+    const wsDur = ws.getDuration();
+    return Number.isFinite(wsDur) && wsDur > 0 ? wsDur : 0;
+}
+
 /**
- * Attach event listeners to a wavesurfer instance.
+ * Attach event listeners and smooth 60fps progress interpolation to a wavesurfer instance.
  */
-function attachPlayerEvents(ws, song) {
-    const timeEl = document.getElementById(`time-${song.id}`);
-    const durationEl = document.getElementById(`duration-${song.id}`);
+function attachPlayerEvents(playerData, song, container, audioEl) {
+    const { ws } = playerData;
+    const card = container.closest(".song-card") || document;
+    playerData.card = card;
+
+    const timeEl = card.querySelector(`#time-${song.id}`);
+    const durationEl = card.querySelector(`#duration-${song.id}`);
+    const playBtn = card.querySelector(`[data-play-id="${song.id}"]`);
 
     if (durationEl && Number.isFinite(song.duration) && song.duration > 0) {
         durationEl.textContent = formatTime(song.duration);
+    }
+
+    let lastFormattedTime = "";
+    function setDisplayedTime(seconds) {
+        if (!timeEl) return;
+        const formatted = formatTime(seconds);
+        if (formatted !== lastFormattedTime) {
+            lastFormattedTime = formatted;
+            timeEl.textContent = formatted;
+        }
+    }
+
+    function stopSmoothLoop() {
+        if (playerData.smoothRafId !== null) {
+            cancelAnimationFrame(playerData.smoothRafId);
+            playerData.smoothRafId = null;
+        }
+    }
+
+    function renderSmoothAt(seconds) {
+        const duration = getEffectiveDuration(song, ws);
+        if (duration <= 0) return;
+        const ratio = Math.max(0, Math.min(1, seconds / duration));
+        ws.renderer?.renderProgress(ratio, ws.isPlaying());
+        setDisplayedTime(seconds);
+    }
+
+    function anchorClock(seconds) {
+        playerData.lastMediaTime = seconds;
+        playerData.lastPerfNow = performance.now();
+    }
+
+    function startSmoothLoop() {
+        stopSmoothLoop();
+        // Disable WaveSurfer's internal rAF timer while playing so our smooth interpolator owns progress
+        ws.timer?.stop();
+        anchorClock(audioEl ? audioEl.currentTime : ws.getCurrentTime());
+
+        const step = (now) => {
+            if (!ws.isPlaying()) {
+                playerData.smoothRafId = null;
+                return;
+            }
+            const mediaTime = audioEl ? audioEl.currentTime : ws.getCurrentTime();
+            const rate = audioEl?.playbackRate || 1;
+            const duration = getEffectiveDuration(song, ws);
+
+            if (Math.abs(mediaTime - playerData.lastMediaTime) > 0.002) {
+                playerData.lastMediaTime = mediaTime;
+                playerData.lastPerfNow = now;
+            }
+
+            const elapsed = playerData.isBuffering
+                ? 0
+                : Math.min(0.35, ((now - playerData.lastPerfNow) / 1000) * rate);
+            const smoothTime = duration > 0 ? Math.min(duration, playerData.lastMediaTime + elapsed) : mediaTime;
+
+            renderSmoothAt(smoothTime);
+            playerData.smoothRafId = requestAnimationFrame(step);
+        };
+
+        playerData.smoothRafId = requestAnimationFrame(step);
+    }
+
+    if (audioEl) {
+        audioEl.addEventListener("waiting", () => {
+            playerData.isBuffering = true;
+            anchorClock(audioEl.currentTime);
+        });
+        audioEl.addEventListener("stalled", () => {
+            playerData.isBuffering = true;
+        });
+        audioEl.addEventListener("playing", () => {
+            playerData.isBuffering = false;
+            anchorClock(audioEl.currentTime);
+        });
+        audioEl.addEventListener("seeked", () => {
+            anchorClock(audioEl.currentTime);
+            renderSmoothAt(audioEl.currentTime);
+        });
     }
 
     ws.on("decode", (duration) => {
@@ -75,39 +168,55 @@ function attachPlayerEvents(ws, song) {
     });
 
     ws.on("ready", (duration) => {
-        if (durationEl && Number.isFinite(duration) && duration > 0) {
+        if (durationEl && Number.isFinite(duration) && duration > 0 && !(song.duration > 0)) {
             durationEl.textContent = formatTime(duration);
         }
     });
 
-    ws.on("timeupdate", (currentTime) => {
-        if (timeEl) timeEl.textContent = formatTime(currentTime);
+    ws.on("seeking", (currentTime) => {
+        anchorClock(currentTime);
+        renderSmoothAt(currentTime);
     });
 
-    const playBtn = document.querySelector(`[data-play-id="${song.id}"]`);
-    const songCard = document.querySelector(`.song-card[data-song-id="${song.id}"]`);
+    ws.on("interaction", (newTime) => {
+        anchorClock(newTime);
+        renderSmoothAt(newTime);
+    });
 
-    ws.on("play", () => {
-        pauseOthers(song.id);
-        document.querySelectorAll(".song-card.active").forEach((card) => {
-            if (card.dataset.songId !== String(song.id)) {
-                card.classList.remove("active");
-            }
-        });
-        if (songCard) songCard.classList.add("active");
-        if (playBtn) {
-            playBtn.querySelector(".material-symbols-outlined").textContent = "pause";
+    ws.on("timeupdate", (currentTime) => {
+        // When paused, allow seek/reset updates; while playing, the 60fps loop drives rendering smoothly
+        if (!ws.isPlaying()) {
+            setDisplayedTime(currentTime);
         }
     });
 
+    ws.on("play", () => {
+        pauseOthers(song.id);
+        document.querySelectorAll(".song-card.active").forEach((otherCard) => {
+            if (otherCard !== card) {
+                otherCard.classList.remove("active");
+            }
+        });
+        if (card && card.classList) card.classList.add("active");
+        if (playBtn) {
+            playBtn.querySelector(".material-symbols-outlined").textContent = "pause";
+        }
+        startSmoothLoop();
+    });
+
     ws.on("pause", () => {
+        stopSmoothLoop();
+        const current = audioEl ? audioEl.currentTime : ws.getCurrentTime();
+        anchorClock(current);
+        renderSmoothAt(current);
         if (playBtn) {
             playBtn.querySelector(".material-symbols-outlined").textContent = "play_arrow";
         }
     });
 
     ws.on("finish", () => {
-        if (songCard) songCard.classList.remove("active");
+        stopSmoothLoop();
+        if (card && card.classList) card.classList.remove("active");
         if (playBtn) {
             playBtn.querySelector(".material-symbols-outlined").textContent = "play_arrow";
         }
@@ -115,7 +224,8 @@ function attachPlayerEvents(ws, song) {
 }
 
 function showError(songId, message, container) {
-    const errorEl = document.getElementById(`error-${songId}`);
+    const card = container.closest(".song-card") || document;
+    const errorEl = card.querySelector(`#error-${songId}`);
     if (errorEl) {
         errorEl.classList.remove("hidden");
         errorEl.textContent = message;
@@ -186,7 +296,13 @@ export function initPlayer(song, waveformSelector) {
     audio.addEventListener("contextmenu", (e) => e.preventDefault());
     audio.src = audioUrl;
 
-    const baseOpts = buildWsOptions(container, waveGradient, progressGradient, song, hasPrecomputedPeaks ? audio : undefined);
+    const baseOpts = buildWsOptions(
+        container,
+        waveGradient,
+        progressGradient,
+        song,
+        hasPrecomputedPeaks ? audio : undefined,
+    );
     if (!hasPrecomputedPeaks) {
         delete baseOpts.media;
         baseOpts.url = audioUrl;
@@ -196,15 +312,22 @@ export function initPlayer(song, waveformSelector) {
 
     const playerData = {
         ws,
+        audioEl: hasPrecomputedPeaks ? audio : ws.getMediaElement?.() || null,
         audioUrl,
+        container,
+        card: container.closest(".song-card") || document,
         spectrogramPlugin: null,
         spectrogramVisible: false,
         spectrogramCreating: false,
         hasRealDecodedAudio: !hasPrecomputedPeaks,
+        smoothRafId: null,
+        lastMediaTime: 0,
+        lastPerfNow: 0,
+        isBuffering: false,
     };
     players.set(song.id, playerData);
 
-    attachPlayerEvents(ws, song);
+    attachPlayerEvents(playerData, song, container, playerData.audioEl);
 
     ws.on("error", (err) => {
         console.error(`Error loading song ${song.id}:`, err);
@@ -241,9 +364,9 @@ export async function toggleSpectrogram(songId) {
     const playerData = players.get(songId);
     if (!playerData) return;
 
-    const { ws } = playerData;
-    const toggleBtn = document.querySelector(`[data-toggle-id="${songId}"]`);
-    const waveformContainer = document.getElementById(`waveform-${songId}`);
+    const { ws, card, container: waveformContainer } = playerData;
+    const scope = card || document;
+    const toggleBtn = scope.querySelector(`[data-toggle-id="${songId}"]`);
     if (!waveformContainer) return;
 
     if (!playerData.spectrogramVisible) {
@@ -259,7 +382,7 @@ export async function toggleSpectrogram(songId) {
 
             try {
                 await ensureRealDecodedAudio(playerData);
-                const spectrogramContainer = document.getElementById(`spectrogram-${songId}`);
+                const spectrogramContainer = scope.querySelector(`#spectrogram-${songId}`);
                 playerData.spectrogramPlugin = ws.registerPlugin(
                     Spectrogram.create({
                         container: spectrogramContainer || undefined,
@@ -331,6 +454,10 @@ export function getPlayer(songId) {
 export function destroyPlayer(songId) {
     const playerData = players.get(songId);
     if (!playerData) return;
+    if (playerData.smoothRafId !== null) {
+        cancelAnimationFrame(playerData.smoothRafId);
+        playerData.smoothRafId = null;
+    }
     try {
         playerData.ws.destroy();
     } catch {
@@ -341,6 +468,10 @@ export function destroyPlayer(songId) {
 
 export function destroyAllPlayers() {
     players.forEach((player) => {
+        if (player.smoothRafId !== null) {
+            cancelAnimationFrame(player.smoothRafId);
+            player.smoothRafId = null;
+        }
         try {
             player.ws.destroy();
         } catch {

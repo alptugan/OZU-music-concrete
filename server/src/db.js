@@ -54,6 +54,18 @@ export function createDb(dbPath) {
         CREATE INDEX IF NOT EXISTS idx_tracks_created_at ON tracks(created_at DESC);
     `);
 
+    // Idempotent column migrations for existing databases
+    const trackCols = new Set(db.prepare("PRAGMA table_info(tracks)").all().map((c) => c.name));
+    if (!trackCols.has("lufs_integrated")) {
+        db.exec("ALTER TABLE tracks ADD COLUMN lufs_integrated REAL;");
+    }
+    if (!trackCols.has("lufs_range")) {
+        db.exec("ALTER TABLE tracks ADD COLUMN lufs_range REAL;");
+    }
+    if (!trackCols.has("true_peak_db")) {
+        db.exec("ALTER TABLE tracks ADD COLUMN true_peak_db REAL;");
+    }
+
     const stmts = {
         getUserById: db.prepare("SELECT * FROM users WHERE id = ?"),
         getUserBySub: db.prepare("SELECT * FROM users WHERE google_sub = ?"),
@@ -90,7 +102,9 @@ export function createDb(dbPath) {
         listUsersWithStats: db.prepare(`
             SELECT u.*,
                 (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id) AS total_tracks,
-                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'approved') AS approved_tracks
+                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'approved') AS approved_tracks,
+                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'pending') AS pending_tracks,
+                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'rejected') AS rejected_tracks
             FROM users u
             ORDER BY u.created_at DESC, u.id DESC
         `),
@@ -98,9 +112,9 @@ export function createDb(dbPath) {
         insertTrack: db.prepare(`
             INSERT INTO tracks (
                 user_id, artist_name, title, description, year, tags_json,
-                original_filename, source_gdrive_url, status, target_status
+                original_filename, source_gdrive_url, lufs_integrated, status, target_status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?)
         `),
         getTrackById: db.prepare(`
             SELECT t.*, u.email AS uploader_email, u.avatar_key AS user_avatar_key, u.avatar_url AS user_avatar_url
@@ -148,10 +162,26 @@ export function createDb(dbPath) {
                 stream_key = ?,
                 duration = ?,
                 peaks_json = ?,
+                lufs_integrated = COALESCE(?, lufs_integrated),
+                lufs_range = ?,
+                true_peak_db = ?,
                 status = ?,
                 error_message = '',
                 updated_at = datetime('now')
             WHERE id = ?
+        `),
+        updateTrackLoudness: db.prepare(`
+            UPDATE tracks
+            SET lufs_integrated = ?,
+                lufs_range = ?,
+                true_peak_db = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `),
+        listTracksMissingLufs: db.prepare(`
+            SELECT * FROM tracks
+            WHERE lufs_integrated IS NULL AND (original_key IS NOT NULL OR stream_key IS NOT NULL)
+            ORDER BY id ASC
         `),
         updateTrackFailed: db.prepare(`
             UPDATE tracks
@@ -236,6 +266,9 @@ export function createDb(dbPath) {
             tags: parseJsonSafe(row.tags_json, []),
             duration: row.duration ?? null,
             peaks: parseJsonSafe(row.peaks_json, null),
+            lufs: row.lufs_integrated ?? null,
+            lufsRange: row.lufs_range ?? null,
+            truePeak: row.true_peak_db ?? null,
             coverUrl: row.cover_key ? `/api/tracks/${row.id}/cover?v=${encodeURIComponent(row.updated_at || "")}` : null,
             streamUrl: row.stream_key ? `/api/tracks/${row.id}/stream` : null,
             status: row.status,
@@ -314,7 +347,18 @@ export function createDb(dbPath) {
             return stmts.listUsersWithStats.all();
         },
 
-        createTrack({ userId, artistName, title, description = "", year = null, tags = [], originalFilename = null, sourceGdriveUrl = null, targetStatus = "pending" }) {
+        createTrack({
+            userId,
+            artistName,
+            title,
+            description = "",
+            year = null,
+            tags = [],
+            originalFilename = null,
+            sourceGdriveUrl = null,
+            lufsIntegrated = null,
+            targetStatus = "pending",
+        }) {
             const info = stmts.insertTrack.run(
                 userId,
                 artistName,
@@ -324,6 +368,7 @@ export function createDb(dbPath) {
                 JSON.stringify(tags),
                 originalFilename,
                 sourceGdriveUrl,
+                lufsIntegrated,
                 targetStatus,
             );
             return stmts.getTrackById.get(Number(info.lastInsertRowid));
@@ -342,9 +387,31 @@ export function createDb(dbPath) {
             return stmts.getTrackById.get(trackId);
         },
 
-        markTrackProcessed(trackId, { originalKey, streamKey, duration, peaks, status }) {
-            stmts.updateTrackProcessed.run(originalKey, streamKey, duration, JSON.stringify(peaks), status, trackId);
+        markTrackProcessed(
+            trackId,
+            { originalKey, streamKey, duration, peaks, lufsIntegrated = null, lufsRange = null, truePeakDb = null, status },
+        ) {
+            stmts.updateTrackProcessed.run(
+                originalKey,
+                streamKey,
+                duration,
+                JSON.stringify(peaks),
+                lufsIntegrated,
+                lufsRange,
+                truePeakDb,
+                status,
+                trackId,
+            );
             return stmts.getTrackById.get(trackId);
+        },
+
+        updateTrackLoudness(trackId, { lufsIntegrated = null, lufsRange = null, truePeakDb = null }) {
+            stmts.updateTrackLoudness.run(lufsIntegrated, lufsRange, truePeakDb, trackId);
+            return stmts.getTrackById.get(trackId);
+        },
+
+        listTracksMissingLufs() {
+            return stmts.listTracksMissingLufs.all();
         },
 
         markTrackFailed(trackId, errorMessage) {
