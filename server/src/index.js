@@ -7,6 +7,7 @@ import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
 import { createStorage } from "./storage.js";
 import { createAuthMiddleware } from "./auth.js";
+import { cleanupStaleUnconfirmedTracks } from "./audioPipeline.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createUsersRouter } from "./routes/users.js";
 import { createTracksRouter } from "./routes/tracks.js";
@@ -20,6 +21,9 @@ export async function createApp(configOverrides = {}) {
     const db = createDb(config.dbPath);
     const storage = createStorage(config);
     await storage.ensureBucket();
+    cleanupStaleUnconfirmedTracks({ db, storage }).catch((err) => {
+        console.warn("[server] Stale unconfirmed cleanup skipped:", err.message);
+    });
 
     const app = express();
     app.set("trust proxy", 1);
@@ -42,6 +46,10 @@ export async function createApp(configOverrides = {}) {
             ok: true,
             storageDriver: storage.driver,
         });
+    });
+
+    app.get("/api/tags", (_req, res) => {
+        res.json({ tags: db.listTags().map((t) => t.name) });
     });
 
     app.use("/api/auth", createAuthRouter({ config, db }));

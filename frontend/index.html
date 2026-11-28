@@ -183,6 +183,11 @@
                             <span>Users</span>
                             <span id="admin-users-count" class="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-black">0</span>
                         </button>
+                        <button id="admin-tab-tags" type="button"
+                            class="px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider text-white/70 hover:text-white cursor-pointer flex items-center gap-1.5">
+                            <span>Tags</span>
+                            <span id="admin-tags-count" class="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-black">0</span>
+                        </button>
                     </div>
                 </div>
             </div>
@@ -197,13 +202,28 @@
             </div>
 
             <div id="admin-users-panel" class="hidden">
-                <div class="flex flex-col sm:flex-row gap-3 justify-between items-stretch sm:items-center mb-6">
-                    <input id="admin-users-search" type="text" placeholder="Filter by name or email..."
-                        class="archive-input rounded-md px-3.5 py-2 text-sm sm:w-72" />
-                    <div id="admin-users-filter-tabs" class="flex gap-2">
-                        <button type="button" data-user-filter="all" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-primary text-black cursor-pointer">All</button>
-                        <button type="button" data-user-filter="registered" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-surface-container text-white/70 border border-white/10 cursor-pointer">Google OZU</button>
-                        <button type="button" data-user-filter="imported" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-surface-container text-white/70 border border-white/10 cursor-pointer">Imported</button>
+                <div class="flex flex-col lg:flex-row gap-3 justify-between items-stretch lg:items-center mb-6">
+                    <div class="flex flex-col sm:flex-row gap-3">
+                        <input id="admin-users-search" type="text" placeholder="Filter by name or email..."
+                            class="archive-input rounded-md px-3.5 py-2 text-sm sm:w-64" />
+                        <select id="admin-users-sort" aria-label="Sort users" class="archive-input rounded-md px-3 py-2 text-xs font-bold uppercase tracking-wider">
+                            <option value="newest">Sort: Newest to Oldest</option>
+                            <option value="oldest">Sort: Oldest to Newest</option>
+                            <option value="name">Sort: Name (A-Z)</option>
+                            <option value="surname">Sort: Surname (A-Z)</option>
+                        </select>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div id="admin-users-filter-tabs" class="flex gap-2">
+                            <button type="button" data-user-filter="all" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-primary text-black cursor-pointer">All</button>
+                            <button type="button" data-user-filter="registered" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-surface-container text-white/70 border border-white/10 cursor-pointer">Google OZU</button>
+                            <button type="button" data-user-filter="imported" class="user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider bg-surface-container text-white/70 border border-white/10 cursor-pointer">Imported</button>
+                        </div>
+                        <button id="admin-add-user-btn" type="button"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer">
+                            <span class="material-symbols-outlined text-base">person_add</span>
+                            <span>Add User</span>
+                        </button>
                     </div>
                 </div>
                 <div id="admin-users-list" class="flex flex-col gap-3"></div>
@@ -212,22 +232,55 @@
                     <p class="text-on-surface-variant mt-3">No users match this filter.</p>
                 </div>
             </div>
+
+            <div id="admin-tags-panel" class="hidden">
+                <form id="admin-add-tag-form" class="flex flex-col sm:flex-row gap-3 mb-6">
+                    <input id="admin-add-tag-input" type="text" maxlength="32" required placeholder="New tag name (e.g. Granular Synthesis)"
+                        class="archive-input rounded-md px-3.5 py-2.5 text-sm sm:w-80" />
+                    <button type="submit" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer">
+                        <span class="material-symbols-outlined text-base">add</span>
+                        <span>Create Tag</span>
+                    </button>
+                </form>
+                <div id="admin-tags-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+            </div>
         </section>
     </main>
 
     <!-- Footer -->
-    <footer class="bg-background w-full py-16 px-6 md:px-12 border-t border-white/5">
-        <div class="flex flex-col md:flex-row justify-between items-center gap-8 w-full max-w-[1600px] mx-auto">
-            <div class="text-[10px] uppercase font-bold tracking-[0.2em] text-white/30">
-                © 2026 CURATED SOUND ARCHIVE. ÖZYEĞİN UNIVERSITY, <a
-                    class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
-                    href="https://www.ozyegin.edu.tr/en/communication-design">COMMUNICATION DESIGN</a> DEPARTMENT.
+    <footer class="bg-background w-full py-14 px-6 md:px-12 border-t border-white/5">
+        <div class="flex flex-col gap-10 w-full max-w-[1600px] mx-auto">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-8">
+                <div class="flex flex-wrap items-center gap-6">
+                    <a href="https://www.ozyegin.edu.tr/en" target="_blank" rel="noopener noreferrer"
+                        class="opacity-85 hover:opacity-100 transition-opacity" aria-label="Özyeğin University">
+                        <img src="/logos/ozu-logo.png" alt="Özyeğin University" class="footer-logo-ozu h-10 w-auto object-contain" />
+                    </a>
+                    <a href="https://www.ozyegin.edu.tr/en/communication-design" target="_blank" rel="noopener noreferrer"
+                        class="footer-cod-badge opacity-90 hover:opacity-100 transition-opacity inline-flex items-center" aria-label="Communication Design Department">
+                        <img src="/logos/cod-logo.svg" alt="Özyeğin University Communication Design Department" class="h-11 w-auto object-contain" />
+                    </a>
+                </div>
+                <div class="flex flex-wrap items-center gap-8">
+                    <a class="text-[10px] uppercase font-bold tracking-widest text-white/50 hover:text-primary transition-colors"
+                        href="/">Feed</a>
+                    <a class="text-[10px] uppercase font-bold tracking-widest text-white/50 hover:text-primary transition-colors"
+                        href="/about.html">About</a>
+                    <a class="text-[10px] uppercase font-bold tracking-widest text-white/50 hover:text-primary transition-colors"
+                        href="https://www.ozyegin.edu.tr/en/communication-design" target="_blank" rel="noopener noreferrer">COD Department</a>
+                    <a class="text-[10px] uppercase font-bold tracking-widest text-white/50 hover:text-primary transition-colors"
+                        href="https://www.alptugan.com" target="_blank" rel="noopener noreferrer">Contact</a>
+                </div>
             </div>
-            <div class="flex gap-8">
-                <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
-                    href="/about.html">About</a>
-                <a class="text-[10px] uppercase font-bold tracking-widest text-white/40 hover:text-primary transition-colors"
-                    href="https://www.alptugan.com">Contact</a>
+            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pt-6 border-t border-white/5 text-[10px] uppercase font-bold tracking-[0.18em] text-white/35">
+                <div>
+                    © 2026 COD SONIC CHAMBER · ÖZYEĞİN UNIVERSITY,
+                    <a class="text-white/50 hover:text-primary transition-colors"
+                        href="https://www.ozyegin.edu.tr/en/communication-design" target="_blank" rel="noopener noreferrer">COMMUNICATION DESIGN</a> DEPARTMENT.
+                </div>
+                <div>
+                    BUILT AND MANAGED BY <a class="text-primary hover:underline" href="https://www.alptugan.com" target="_blank" rel="noopener noreferrer">ALPTUGAN.COM</a>
+                </div>
             </div>
         </div>
     </footer>
@@ -242,61 +295,65 @@
                 </button>
             </div>
 
-            <div id="upload-source-tabs" class="grid grid-cols-2 gap-2 p-1 bg-surface-container-highest rounded-lg">
-                <button id="tab-source-file" type="button" class="source-tab active py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Upload Audio File</button>
-                <button id="tab-source-gdrive" type="button" class="source-tab py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Google Drive Link</button>
-            </div>
-
-            <div id="source-file-panel">
-                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-audio-input">Audio File (WAV, MP3, FLAC, OGG, M4A)</label>
-                <input id="track-audio-input" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.aiff"
-                    class="w-full text-sm text-white/80 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-bold file:uppercase file:bg-primary file:text-black hover:file:brightness-110 cursor-pointer" />
-                <div id="upload-lufs-preview" class="hidden mt-2 px-3 py-1.5 rounded bg-white/5 border border-white/10 text-xs font-mono text-primary"></div>
-            </div>
-
-            <div id="source-gdrive-panel" class="hidden">
-                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-gdrive-input">Google Drive Share URL</label>
-                <input id="track-gdrive-input" type="url" placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
-                    class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
-                <p class="text-[11px] text-white/45 mt-1">Set sharing to "Anyone with the link" so the server can archive a copy into RustFS.</p>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div class="sm:col-span-2">
-                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-title-input">Title *</label>
-                    <input id="track-title-input" type="text" required maxlength="140" placeholder="e.g. Kadıköy Pier Soundscape"
-                        class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+            <div id="upload-form-fields" class="flex flex-col gap-4">
+                <div id="upload-source-tabs" class="grid grid-cols-2 gap-2 p-1 bg-surface-container-highest rounded-lg">
+                    <button id="tab-source-file" type="button" class="source-tab active py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Upload Audio File</button>
+                    <button id="tab-source-gdrive" type="button" class="source-tab py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Google Drive Link</button>
                 </div>
+
+                <div id="source-file-panel">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-audio-input">Audio File (WAV, MP3, FLAC, OGG, M4A)</label>
+                    <input id="track-audio-input" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.aiff"
+                        class="w-full text-sm text-white/80 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-bold file:uppercase file:bg-primary file:text-black hover:file:brightness-110 cursor-pointer" />
+                    <div id="upload-lufs-preview" class="hidden mt-2 px-3 py-1.5 rounded bg-white/5 border border-white/10 text-xs font-mono text-primary"></div>
+                </div>
+
+                <div id="source-gdrive-panel" class="hidden">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-gdrive-input">Google Drive Share URL</label>
+                    <input id="track-gdrive-input" type="url" placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
+                        class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                    <p class="text-[11px] text-white/45 mt-1">Set sharing to "Anyone with the link" so the server can archive a copy into RustFS.</p>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-title-input">Title *</label>
+                        <input id="track-title-input" type="text" required maxlength="140" placeholder="e.g. Kadıköy Pier Soundscape"
+                            class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-year-input">Year</label>
+                        <input id="track-year-input" type="number" min="1990" max="2100"
+                            class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                    </div>
+                </div>
+
                 <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-year-input">Year</label>
-                    <input id="track-year-input" type="number" min="1990" max="2100"
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-tags-input">Tags (comma-separated)</label>
+                    <input id="track-tags-input" type="text" placeholder="Music Concrete, Soundscape"
                         class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
+                    <div id="suggested-tags" class="flex flex-wrap gap-1.5 mt-2"></div>
                 </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-desc-input">Notes / Concept (optional)</label>
+                    <textarea id="track-desc-input" rows="2" maxlength="1000" placeholder="Brief recording setup or conceptual notes..."
+                        class="archive-input w-full rounded-md px-3.5 py-2 text-sm"></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-cover-input">Cover Image (optional, JPG/PNG/WebP)</label>
+                    <input id="track-cover-input" type="file" accept="image/jpeg,image/png,image/webp"
+                        class="w-full text-xs text-white/70 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-bold file:bg-white/10 file:text-white cursor-pointer" />
+                </div>
+
+                <label id="admin-publish-wrap" class="hidden flex items-center gap-2 text-xs text-white/80 cursor-pointer">
+                    <input id="track-publish-immediately" type="checkbox" class="accent-primary" />
+                    <span>Publish immediately (skip approval queue)</span>
+                </label>
             </div>
 
-            <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-tags-input">Tags (comma-separated)</label>
-                <input id="track-tags-input" type="text" placeholder="Music Concrete, Soundscape"
-                    class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
-                <div id="suggested-tags" class="flex flex-wrap gap-1.5 mt-2"></div>
-            </div>
-
-            <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-desc-input">Notes / Concept (optional)</label>
-                <textarea id="track-desc-input" rows="2" maxlength="1000" placeholder="Brief recording setup or conceptual notes..."
-                    class="archive-input w-full rounded-md px-3.5 py-2 text-sm"></textarea>
-            </div>
-
-            <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-cover-input">Cover Image (optional, JPG/PNG/WebP)</label>
-                <input id="track-cover-input" type="file" accept="image/jpeg,image/png,image/webp"
-                    class="w-full text-xs text-white/70 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-bold file:bg-white/10 file:text-white cursor-pointer" />
-            </div>
-
-            <label id="admin-publish-wrap" class="hidden flex items-center gap-2 text-xs text-white/80 cursor-pointer">
-                <input id="track-publish-immediately" type="checkbox" class="accent-primary" />
-                <span>Publish immediately (skip approval queue)</span>
-            </label>
+            <div id="upload-lufs-gate" class="hidden"></div>
 
             <div id="upload-progress-wrap" class="hidden">
                 <div class="flex justify-between text-xs text-white/70 mb-1">
@@ -307,8 +364,8 @@
                 </div>
             </div>
 
-            <div class="flex justify-end gap-3 pt-2 border-t border-white/10">
-                <button type="button" onclick="document.getElementById('upload-dialog').close()"
+            <div id="upload-form-footer" class="flex justify-end gap-3 pt-2 border-t border-white/10">
+                <button id="upload-footer-cancel-btn" type="button"
                     class="px-4 py-2 rounded-md bg-white/5 hover:bg-white/10 text-xs font-bold uppercase tracking-wider cursor-pointer">Cancel</button>
                 <button id="upload-submit-btn" type="submit"
                     class="px-5 py-2 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer disabled:opacity-50">Submit Track</button>
@@ -352,6 +409,42 @@
             <div class="flex items-center justify-between pt-2 border-t border-white/10">
                 <button id="logout-btn" type="button" class="px-3.5 py-2 rounded-md bg-red-500/15 text-red-300 hover:bg-red-500/25 text-xs font-bold uppercase tracking-wider cursor-pointer">Sign Out</button>
                 <button type="submit" class="px-5 py-2 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer">Save Profile</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Admin Create / Edit User Dialog -->
+    <dialog id="admin-user-dialog" class="archive-dialog w-full max-w-md rounded-xl bg-surface-container text-white border border-white/10 p-0 shadow-2xl">
+        <form id="admin-user-form" class="p-6 flex flex-col gap-4">
+            <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <h2 id="admin-user-dialog-title" class="font-headline text-lg font-bold uppercase">Register User</h2>
+                <button id="admin-user-cancel-btn" type="button" class="text-white/50 hover:text-white cursor-pointer">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="admin-user-name">Full Name *</label>
+                <input id="admin-user-name" type="text" required maxlength="80" class="archive-input w-full rounded-md px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="admin-user-email">Email *</label>
+                <input id="admin-user-email" type="email" required class="archive-input w-full rounded-md px-3.5 py-2 text-sm" />
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="admin-user-role">Role</label>
+                <select id="admin-user-role" class="archive-input w-full rounded-md px-3 py-2 text-sm">
+                    <option value="student">Student</option>
+                    <option value="admin">Admin</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1" for="admin-user-bio">Bio (optional)</label>
+                <textarea id="admin-user-bio" rows="2" maxlength="500" class="archive-input w-full rounded-md px-3.5 py-2 text-sm"></textarea>
+            </div>
+            <div class="flex justify-end gap-3 pt-2 border-t border-white/10">
+                <button type="button" onclick="document.getElementById('admin-user-dialog').close()"
+                    class="px-4 py-2 rounded-md bg-white/5 hover:bg-white/10 text-xs font-bold uppercase tracking-wider cursor-pointer">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer">Save User</button>
             </div>
         </form>
     </dialog>

@@ -52,6 +52,12 @@ export function createDb(dbPath) {
         CREATE INDEX IF NOT EXISTS idx_tracks_status ON tracks(status);
         CREATE INDEX IF NOT EXISTS idx_tracks_user_id ON tracks(user_id);
         CREATE INDEX IF NOT EXISTS idx_tracks_created_at ON tracks(created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS tags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
     `);
 
     // Idempotent column migrations for existing databases
@@ -64,6 +70,38 @@ export function createDb(dbPath) {
     }
     if (!trackCols.has("true_peak_db")) {
         db.exec("ALTER TABLE tracks ADD COLUMN true_peak_db REAL;");
+    }
+    if (!trackCols.has("lufs_confirmed")) {
+        db.exec("ALTER TABLE tracks ADD COLUMN lufs_confirmed INTEGER NOT NULL DEFAULT 1;");
+    }
+
+    // Seed tags table from defaults and any existing track tags
+    const seedTagStmt = db.prepare("INSERT OR IGNORE INTO tags (name) VALUES (?)");
+    const defaultTags = [
+        "Music Concrete",
+        "Soundscape",
+        "Field Recording",
+        "Acousmatic",
+        "Social",
+        "Political",
+        "Environmental",
+    ];
+    for (const tag of defaultTags) {
+        seedTagStmt.run(tag);
+    }
+    const existingTagRows = db.prepare("SELECT tags_json FROM tracks").all();
+    for (const row of existingTagRows) {
+        try {
+            const arr = JSON.parse(row.tags_json || "[]");
+            if (Array.isArray(arr)) {
+                for (const t of arr) {
+                    const clean = String(t).trim().slice(0, 32);
+                    if (clean) seedTagStmt.run(clean);
+                }
+            }
+        } catch {
+            // ignore malformed JSON
+        }
     }
 
     const stmts = {
@@ -97,17 +135,31 @@ export function createDb(dbPath) {
             WHERE user_id = ?
         `),
         countUserApprovedTracks: db.prepare(`
-            SELECT COUNT(*) AS count FROM tracks WHERE user_id = ? AND status = 'approved'
+            SELECT COUNT(*) AS count FROM tracks WHERE user_id = ? AND status = 'approved' AND lufs_confirmed = 1
         `),
         listUsersWithStats: db.prepare(`
             SELECT u.*,
-                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id) AS total_tracks,
-                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'approved') AS approved_tracks,
-                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'pending') AS pending_tracks,
-                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'rejected') AS rejected_tracks
+                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.lufs_confirmed = 1) AS total_tracks,
+                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'approved' AND t.lufs_confirmed = 1) AS approved_tracks,
+                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'pending' AND t.lufs_confirmed = 1) AS pending_tracks,
+                (SELECT COUNT(*) FROM tracks t WHERE t.user_id = u.id AND t.status = 'rejected' AND t.lufs_confirmed = 1) AS rejected_tracks
             FROM users u
             ORDER BY u.created_at DESC, u.id DESC
         `),
+        insertManualUser: db.prepare(`
+            INSERT INTO users (google_sub, email, name, bio, role)
+            VALUES (NULL, ?, ?, ?, ?)
+        `),
+        adminUpdateUser: db.prepare(`
+            UPDATE users
+            SET name = ?,
+                email = ?,
+                bio = ?,
+                role = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `),
+        deleteUser: db.prepare("DELETE FROM users WHERE id = ?"),
 
         insertTrack: db.prepare(`
             INSERT INTO tracks (
@@ -128,30 +180,31 @@ export function createDb(dbPath) {
         listApprovedTracks: db.prepare(`
             SELECT t.*
             FROM tracks t
-            WHERE t.status = 'approved'
+            WHERE t.status = 'approved' AND t.lufs_confirmed = 1
             ORDER BY t.created_at DESC, t.id DESC
         `),
         listUserTracks: db.prepare(`
             SELECT t.*
             FROM tracks t
-            WHERE t.user_id = ?
+            WHERE t.user_id = ? AND t.lufs_confirmed = 1
             ORDER BY t.created_at DESC, t.id DESC
         `),
         listAdminTracksAll: db.prepare(`
             SELECT t.*, u.email AS uploader_email
             FROM tracks t
             LEFT JOIN users u ON u.id = t.user_id
+            WHERE t.lufs_confirmed = 1
             ORDER BY t.created_at DESC, t.id DESC
         `),
         listAdminTracksByStatus: db.prepare(`
             SELECT t.*, u.email AS uploader_email
             FROM tracks t
             LEFT JOIN users u ON u.id = t.user_id
-            WHERE t.status = ?
+            WHERE t.status = ? AND t.lufs_confirmed = 1
             ORDER BY t.created_at DESC, t.id DESC
         `),
         countTracksByStatus: db.prepare(`
-            SELECT status, COUNT(*) AS count FROM tracks GROUP BY status
+            SELECT status, COUNT(*) AS count FROM tracks WHERE lufs_confirmed = 1 GROUP BY status
         `),
         updateTrackCover: db.prepare(`
             UPDATE tracks SET cover_key = ?, updated_at = datetime('now') WHERE id = ?
@@ -166,9 +219,21 @@ export function createDb(dbPath) {
                 lufs_range = ?,
                 true_peak_db = ?,
                 status = ?,
+                lufs_confirmed = ?,
                 error_message = '',
                 updated_at = datetime('now')
             WHERE id = ?
+        `),
+        setTrackLufsConfirmed: db.prepare(`
+            UPDATE tracks
+            SET lufs_confirmed = ?,
+                status = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `),
+        listStaleUnconfirmedTracks: db.prepare(`
+            SELECT * FROM tracks
+            WHERE lufs_confirmed = 0 AND updated_at < datetime('now', '-1 hour')
         `),
         updateTrackLoudness: db.prepare(`
             UPDATE tracks
@@ -180,9 +245,17 @@ export function createDb(dbPath) {
         `),
         listTracksMissingLufs: db.prepare(`
             SELECT * FROM tracks
-            WHERE lufs_integrated IS NULL AND (original_key IS NOT NULL OR stream_key IS NOT NULL)
+            WHERE lufs_confirmed = 1 AND lufs_integrated IS NULL AND (original_key IS NOT NULL OR stream_key IS NOT NULL)
             ORDER BY id ASC
         `),
+        listTags: db.prepare("SELECT * FROM tags ORDER BY name COLLATE NOCASE ASC"),
+        getTagById: db.prepare("SELECT * FROM tags WHERE id = ?"),
+        getTagByName: db.prepare("SELECT * FROM tags WHERE name = ?"),
+        insertTag: db.prepare("INSERT INTO tags (name) VALUES (?)"),
+        updateTagName: db.prepare("UPDATE tags SET name = ? WHERE id = ?"),
+        deleteTagById: db.prepare("DELETE FROM tags WHERE id = ?"),
+        listAllTrackTags: db.prepare("SELECT id, tags_json FROM tracks"),
+        updateTrackTagsJson: db.prepare("UPDATE tracks SET tags_json = ? WHERE id = ?"),
         updateTrackFailed: db.prepare(`
             UPDATE tracks
             SET status = 'failed',
@@ -269,6 +342,7 @@ export function createDb(dbPath) {
             lufs: row.lufs_integrated ?? null,
             lufsRange: row.lufs_range ?? null,
             truePeak: row.true_peak_db ?? null,
+            lufsConfirmed: Boolean(row.lufs_confirmed ?? 1),
             coverUrl: row.cover_key ? `/api/tracks/${row.id}/cover?v=${encodeURIComponent(row.updated_at || "")}` : null,
             streamUrl: row.stream_key ? `/api/tracks/${row.id}/stream` : null,
             status: row.status,
@@ -347,6 +421,138 @@ export function createDb(dbPath) {
             return stmts.listUsersWithStats.all();
         },
 
+        createManualUser({ email, name, bio = "", role = "student" }) {
+            const normalizedEmail = email.trim().toLowerCase();
+            if (stmts.getUserByEmail.get(normalizedEmail)) {
+                const err = new Error("A user with this email already exists.");
+                err.statusCode = 409;
+                throw err;
+            }
+            const info = stmts.insertManualUser.run(normalizedEmail, name.trim(), bio.trim(), role);
+            return stmts.getUserById.get(Number(info.lastInsertRowid));
+        },
+
+        adminUpdateUser(userId, { name, email, bio, role }) {
+            const normalizedEmail = email.trim().toLowerCase();
+            const existingByEmail = stmts.getUserByEmail.get(normalizedEmail);
+            if (existingByEmail && existingByEmail.id !== userId) {
+                const err = new Error("Another user already uses this email address.");
+                err.statusCode = 409;
+                throw err;
+            }
+            stmts.adminUpdateUser.run(name.trim(), normalizedEmail, bio.trim(), role, userId);
+            stmts.syncUserTracksArtistName.run(name.trim(), userId);
+            return stmts.getUserById.get(userId);
+        },
+
+        deleteUser(userId) {
+            stmts.deleteUser.run(userId);
+        },
+
+        listUserTracksAdmin(userId) {
+            return stmts.listUserTracks.all(userId);
+        },
+
+        listTags() {
+            const tagRows = stmts.listTags.all();
+            const counts = new Map();
+            for (const row of stmts.listAllTrackTags.all()) {
+                for (const t of parseJsonSafe(row.tags_json, [])) {
+                    const key = String(t).trim().toLowerCase();
+                    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+                }
+            }
+            return tagRows.map((t) => ({
+                id: t.id,
+                name: t.name,
+                trackCount: counts.get(t.name.toLowerCase()) || 0,
+                createdAt: t.created_at,
+            }));
+        },
+
+        createTag(name) {
+            const clean = String(name || "").trim().slice(0, 32);
+            if (!clean) {
+                const err = new Error("Tag name is required.");
+                err.statusCode = 400;
+                throw err;
+            }
+            if (stmts.getTagByName.get(clean)) {
+                const err = new Error("Tag already exists.");
+                err.statusCode = 409;
+                throw err;
+            }
+            const info = stmts.insertTag.run(clean);
+            return stmts.getTagById.get(Number(info.lastInsertRowid));
+        },
+
+        renameTag(tagId, newName) {
+            const existing = stmts.getTagById.get(tagId);
+            if (!existing) {
+                const err = new Error("Tag not found.");
+                err.statusCode = 404;
+                throw err;
+            }
+            const clean = String(newName || "").trim().slice(0, 32);
+            if (!clean) {
+                const err = new Error("Tag name is required.");
+                err.statusCode = 400;
+                throw err;
+            }
+            const collision = stmts.getTagByName.get(clean);
+            if (collision && collision.id !== tagId) {
+                const err = new Error("Another tag already uses this name.");
+                err.statusCode = 409;
+                throw err;
+            }
+            const oldLower = existing.name.toLowerCase();
+            stmts.updateTagName.run(clean, tagId);
+            for (const row of stmts.listAllTrackTags.all()) {
+                const arr = parseJsonSafe(row.tags_json, []);
+                let changed = false;
+                const next = [];
+                const seen = new Set();
+                for (const item of arr) {
+                    const val = String(item).trim();
+                    const replaced = val.toLowerCase() === oldLower ? clean : val;
+                    if (replaced && !seen.has(replaced.toLowerCase())) {
+                        seen.add(replaced.toLowerCase());
+                        next.push(replaced);
+                    }
+                    if (val.toLowerCase() === oldLower && val !== clean) changed = true;
+                }
+                if (changed) {
+                    stmts.updateTrackTagsJson.run(JSON.stringify(next), row.id);
+                }
+            }
+            return stmts.getTagById.get(tagId);
+        },
+
+        deleteTag(tagId) {
+            const existing = stmts.getTagById.get(tagId);
+            if (!existing) {
+                const err = new Error("Tag not found.");
+                err.statusCode = 404;
+                throw err;
+            }
+            const oldLower = existing.name.toLowerCase();
+            stmts.deleteTagById.run(tagId);
+            for (const row of stmts.listAllTrackTags.all()) {
+                const arr = parseJsonSafe(row.tags_json, []);
+                const next = arr.filter((t) => String(t).trim().toLowerCase() !== oldLower);
+                if (next.length !== arr.length) {
+                    stmts.updateTrackTagsJson.run(JSON.stringify(next), row.id);
+                }
+            }
+        },
+
+        ensureTagsExist(tags) {
+            for (const t of tags || []) {
+                const clean = String(t).trim().slice(0, 32);
+                if (clean) seedTagStmt.run(clean);
+            }
+        },
+
         createTrack({
             userId,
             artistName,
@@ -389,7 +595,17 @@ export function createDb(dbPath) {
 
         markTrackProcessed(
             trackId,
-            { originalKey, streamKey, duration, peaks, lufsIntegrated = null, lufsRange = null, truePeakDb = null, status },
+            {
+                originalKey,
+                streamKey,
+                duration,
+                peaks,
+                lufsIntegrated = null,
+                lufsRange = null,
+                truePeakDb = null,
+                status,
+                lufsConfirmed = 1,
+            },
         ) {
             stmts.updateTrackProcessed.run(
                 originalKey,
@@ -400,9 +616,19 @@ export function createDb(dbPath) {
                 lufsRange,
                 truePeakDb,
                 status,
+                lufsConfirmed ? 1 : 0,
                 trackId,
             );
             return stmts.getTrackById.get(trackId);
+        },
+
+        setTrackLufsConfirmed(trackId, confirmed, status) {
+            stmts.setTrackLufsConfirmed.run(confirmed ? 1 : 0, status, trackId);
+            return stmts.getTrackById.get(trackId);
+        },
+
+        listStaleUnconfirmedTracks() {
+            return stmts.listStaleUnconfirmedTracks.all();
         },
 
         updateTrackLoudness(trackId, { lufsIntegrated = null, lufsRange = null, truePeakDb = null }) {

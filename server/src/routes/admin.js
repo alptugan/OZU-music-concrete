@@ -124,6 +124,45 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         res.json({ queued: missing.length });
     });
 
+    router.get("/tags", (_req, res) => {
+        res.json({ tags: db.listTags() });
+    });
+
+    router.post("/tags", (req, res, next) => {
+        try {
+            const tag = db.createTag(req.body?.name);
+            res.status(201).json({ tag });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.patch("/tags/:id", (req, res, next) => {
+        try {
+            const tagId = Number(req.params.id);
+            if (!Number.isInteger(tagId) || tagId <= 0) {
+                return res.status(400).json({ error: "Invalid tag ID." });
+            }
+            const tag = db.renameTag(tagId, req.body?.name);
+            res.json({ tag });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.delete("/tags/:id", (req, res, next) => {
+        try {
+            const tagId = Number(req.params.id);
+            if (!Number.isInteger(tagId) || tagId <= 0) {
+                return res.status(400).json({ error: "Invalid tag ID." });
+            }
+            db.deleteTag(tagId);
+            res.json({ ok: true });
+        } catch (err) {
+            next(err);
+        }
+    });
+
     router.get("/users", (_req, res) => {
         const users = db.listUsersWithStats().map((u) => ({
             ...db.formatUserSelf(u),
@@ -134,6 +173,94 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
             rejectedTracks: u.rejected_tracks,
         }));
         res.json({ users });
+    });
+
+    router.post("/users", (req, res, next) => {
+        try {
+            const name = String(req.body?.name || "").trim();
+            const email = String(req.body?.email || "").trim().toLowerCase();
+            const bio = String(req.body?.bio || "").trim().slice(0, 500);
+            const role = req.body?.role === "admin" ? "admin" : "student";
+
+            if (!name || name.length > 80) {
+                return res.status(400).json({ error: "Name must be between 1 and 80 characters." });
+            }
+            if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                return res.status(400).json({ error: "A valid email address is required." });
+            }
+
+            const created = db.createManualUser({ email, name, bio, role });
+            res.status(201).json({ user: db.formatUserSelf(created) });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.patch("/users/:id", (req, res, next) => {
+        try {
+            const userId = Number(req.params.id);
+            if (!Number.isInteger(userId) || userId <= 0) {
+                return res.status(400).json({ error: "Invalid user ID." });
+            }
+            const existing = db.getUserById(userId);
+            if (!existing) {
+                return res.status(404).json({ error: "User not found." });
+            }
+
+            const name = String(req.body?.name ?? existing.name).trim();
+            const email = String(req.body?.email ?? existing.email).trim().toLowerCase();
+            const bio = String(req.body?.bio ?? existing.bio ?? "").trim().slice(0, 500);
+            const role = req.body?.role === "admin" ? "admin" : req.body?.role === "student" ? "student" : existing.role;
+
+            if (!name || name.length > 80) {
+                return res.status(400).json({ error: "Name must be between 1 and 80 characters." });
+            }
+            if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                return res.status(400).json({ error: "A valid email address is required." });
+            }
+            if (userId === req.user.id && role !== "admin") {
+                return res.status(400).json({ error: "You cannot remove your own admin role." });
+            }
+
+            const updated = db.adminUpdateUser(userId, { name, email, bio, role });
+            res.json({ user: db.formatUserSelf(updated) });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.delete("/users/:id", async (req, res, next) => {
+        try {
+            const userId = Number(req.params.id);
+            if (!Number.isInteger(userId) || userId <= 0) {
+                return res.status(400).json({ error: "Invalid user ID." });
+            }
+            if (userId === req.user.id) {
+                return res.status(400).json({ error: "You cannot delete your own account." });
+            }
+            const existing = db.getUserById(userId);
+            if (!existing) {
+                return res.status(404).json({ error: "User not found." });
+            }
+            if (existing.avatar_key) {
+                await storage.deleteObject(existing.avatar_key).catch(() => {});
+            }
+            db.deleteUser(userId);
+            res.json({ ok: true });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.get("/users/:id/tracks", (req, res) => {
+        const userId = Number(req.params.id);
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(400).json({ error: "Invalid user ID." });
+        }
+        const rows = db.listUserTracksAdmin(userId);
+        res.json({
+            tracks: rows.map((r) => db.formatTrack(r, { includeAdminDetails: true })),
+        });
     });
 
     return router;

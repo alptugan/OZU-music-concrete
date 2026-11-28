@@ -85,6 +85,7 @@ async function main() {
                 trackId: track.id,
                 gdriveUrl: song.url,
                 maxBytes: config.maxUploadMb * 1024 * 1024,
+                enforceLufsGate: false,
                 storage,
                 db,
             });

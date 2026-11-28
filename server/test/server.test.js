@@ -10,10 +10,25 @@ import { buildGoogleAuthUrl, createSessionToken, isAllowedOzuAccount, SESSION_CO
 import { createDb } from "../src/db.js";
 import { createApp } from "../src/index.js";
 
-function createTestWav(filePath) {
+function createTestWav(filePath, volumeGain = "+8dB") {
     const res = spawnSync(
         "ffmpeg",
-        ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-ar", "44100", "-ac", "1", filePath],
+        [
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-af",
+            `volume=${volumeGain}`,
+            "-ar",
+            "44100",
+            "-ac",
+            "1",
+            filePath,
+        ],
         { encoding: "utf8" },
     );
     if (res.status !== 0) {
@@ -442,5 +457,186 @@ test("createDb idempotently migrates legacy tracks table missing LUFS columns", 
     assert.equal(cols.has("lufs_integrated"), true);
     assert.equal(cols.has("lufs_range"), true);
     assert.equal(cols.has("true_peak_db"), true);
+    assert.equal(cols.has("lufs_confirmed"), true);
     migrated.close();
+});
+
+test("LUFS gating (< -18 reject, -18..-14 confirm/cancel), admin tags CRUD, admin user CRUD, and zero emojis", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-sonic-lufs-test-"));
+    const quietWavPath = path.join(tmpDir, "quiet.wav");
+    const midWavPath = path.join(tmpDir, "mid.wav");
+    createTestWav(quietWavPath, "0dB"); // ~ -21.8 LUFS
+    createTestWav(midWavPath, "+6.3dB"); // ~ -15.5 LUFS
+    const quietBuf = await fsp.readFile(quietWavPath);
+    const midBuf = await fsp.readFile(midWavPath);
+
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret: "test-session-secret-0123456789abcdef",
+        devAuthBypass: true,
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["alp.tugan@ozyegin.edu.tr"]),
+        frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const student = new CookieClient(baseUrl);
+    const admin = new CookieClient(baseUrl);
+
+    await student.json("/api/auth/dev-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "student2@ozu.edu.tr", name: "Deniz Kaya", role: "student" }),
+    });
+    await admin.json("/api/auth/dev-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "alp.tugan@ozyegin.edu.tr", name: "Alp Tuğan", role: "admin" }),
+    });
+
+    // 1. Quiet track (< -18 LUFS) is auto-rejected and deleted from DB & storage
+    const quietForm = new FormData();
+    quietForm.append("title", "Too Quiet");
+    quietForm.append("audio", new Blob([quietBuf], { type: "audio/wav" }), "quiet.wav");
+    const quietUp = await student.json("/api/tracks", { method: "POST", body: quietForm });
+    assert.equal(quietUp.res.status, 202);
+    const quietId = quietUp.data.track.id;
+
+    const quietStatus = await pollUntil(async () => {
+        const s = await student.json(`/api/tracks/${quietId}/status`);
+        return s.data?.status !== "processing" ? s.data : null;
+    });
+    assert.equal(quietStatus.status, "rejected_too_quiet");
+    assert.ok(quietStatus.lufs < -18.0);
+    assert.equal(db.getTrackById(quietId), undefined);
+    assert.equal(fs.existsSync(path.join(tmpDir, "data", "storage", "stream", `${quietId}.mp3`)), false);
+
+    // 2. Mid-quiet track (-18 <= LUFS < -14) awaits user confirmation, hidden from admin queue
+    const midForm = new FormData();
+    midForm.append("title", "Mid Quiet Cancel");
+    midForm.append("tags", "CustomTag");
+    midForm.append("audio", new Blob([midBuf], { type: "audio/wav" }), "mid.wav");
+    const midUp = await student.json("/api/tracks", { method: "POST", body: midForm });
+    const midId = midUp.data.track.id;
+
+    const midStatus = await pollUntil(async () => {
+        const s = await student.json(`/api/tracks/${midId}/status`);
+        return s.data?.status !== "processing" ? s.data : null;
+    });
+    assert.equal(midStatus.status, "awaiting_lufs_confirm");
+    assert.ok(midStatus.track.lufs >= -18.0 && midStatus.track.lufs < -14.0);
+
+    const queueWhileUnconfirmed = await admin.json("/api/admin/tracks?status=pending");
+    assert.equal(queueWhileUnconfirmed.data.tracks.length, 0);
+
+    // User cancels -> deletes from DB and storage
+    const cancelDel = await student.json(`/api/tracks/${midId}`, { method: "DELETE" });
+    assert.equal(cancelDel.res.status, 200);
+    assert.equal(db.getTrackById(midId), undefined);
+    assert.equal(fs.existsSync(path.join(tmpDir, "data", "storage", "stream", `${midId}.mp3`)), false);
+
+    // Second mid-quiet upload -> user clicks "Upload As Is"
+    const midForm2 = new FormData();
+    midForm2.append("title", "Mid Quiet Confirmed");
+    midForm2.append("tags", "Granular");
+    midForm2.append("audio", new Blob([midBuf], { type: "audio/wav" }), "mid2.wav");
+    const midUp2 = await student.json("/api/tracks", { method: "POST", body: midForm2 });
+    const midId2 = midUp2.data.track.id;
+
+    await pollUntil(async () => {
+        const s = await student.json(`/api/tracks/${midId2}/status`);
+        return s.data?.status === "awaiting_lufs_confirm" ? s.data : null;
+    });
+
+    const confirmRes = await student.json(`/api/tracks/${midId2}/confirm-lufs`, { method: "POST" });
+    assert.equal(confirmRes.res.status, 200);
+    assert.equal(confirmRes.data.track.status, "pending");
+
+    const queueAfterConfirm = await admin.json("/api/admin/tracks?status=pending");
+    assert.equal(queueAfterConfirm.data.tracks.length, 1);
+
+    // 3. Admin Tag CRUD + cascading rename
+    const tagsRes = await admin.json("/api/admin/tags");
+    assert.equal(tagsRes.res.status, 200);
+    const granularTag = tagsRes.data.tags.find((x) => x.name === "Granular");
+    assert.ok(granularTag);
+
+    const createTagRes = await admin.json("/api/admin/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Electroacoustic" }),
+    });
+    assert.equal(createTagRes.res.status, 201);
+
+    const renameTagRes = await admin.json(`/api/admin/tags/${granularTag.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Granular Synthesis" }),
+    });
+    assert.equal(renameTagRes.res.status, 200);
+    assert.deepEqual(JSON.parse(db.getTrackById(midId2).tags_json), ["Granular Synthesis"]);
+
+    const publicTagsRes = await student.json("/api/tags");
+    assert.ok(publicTagsRes.data.tags.includes("Electroacoustic"));
+    assert.ok(publicTagsRes.data.tags.includes("Granular Synthesis"));
+
+    const delTagRes = await admin.json(`/api/admin/tags/${granularTag.id}`, { method: "DELETE" });
+    assert.equal(delTagRes.res.status, 200);
+    assert.deepEqual(JSON.parse(db.getTrackById(midId2).tags_json), []);
+
+    // 4. Admin manual user CRUD & expandable tracks endpoint
+    const addUserRes = await admin.json("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Selin Aksoy", email: "selin.aksoy@ozu.edu.tr", role: "student", bio: "Max/MSP" }),
+    });
+    assert.equal(addUserRes.res.status, 201);
+    const manualUserId = addUserRes.data.user.id;
+
+    const editUserRes = await admin.json(`/api/admin/users/${manualUserId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Selin Aksoy-Demir", email: "selin.aksoy@ozu.edu.tr", role: "student", bio: "Max/MSP & Sound" }),
+    });
+    assert.equal(editUserRes.res.status, 200);
+    assert.equal(editUserRes.data.user.name, "Selin Aksoy-Demir");
+
+    const studentUserRow = db.getUserByEmail("student2@ozu.edu.tr");
+    const userTracksRes = await admin.json(`/api/admin/users/${studentUserRow.id}/tracks`);
+    assert.equal(userTracksRes.res.status, 200);
+    assert.equal(userTracksRes.data.tracks.length, 1);
+    assert.equal(userTracksRes.data.tracks[0].title, "Mid Quiet Confirmed");
+
+    const delUserRes = await admin.json(`/api/admin/users/${manualUserId}`, { method: "DELETE" });
+    assert.equal(delUserRes.res.status, 200);
+    assert.equal(db.getUserById(manualUserId), undefined);
+
+    // 5. Verify zero emojis in frontend HTML/JS source files
+    const frontendDir = path.resolve(import.meta.dirname, "../../frontend");
+    const filesToCheck = [
+        path.join(frontendDir, "index.html"),
+        path.join(frontendDir, "about.html"),
+        ...fs
+            .readdirSync(path.join(frontendDir, "src"))
+            .filter((f) => f.endsWith(".js") || f.endsWith(".css"))
+            .map((f) => path.join(frontendDir, "src", f)),
+    ];
+    for (const file of filesToCheck) {
+        const text = fs.readFileSync(file, "utf8").replace(/\u00a9/g, "");
+        assert.equal(/\p{Extended_Pictographic}/u.test(text), false, `Emoji found in ${file}`);
+    }
 });

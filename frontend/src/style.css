@@ -396,3 +396,46 @@ html.light .status-rejected {
 html.light .status-failed {
     color: #b91c1c;
 }
+
+/* Active red playhead with live timestamp */
+.playback-head {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: 2px;
+    background-color: #ff4141;
+    pointer-events: none;
+    z-index: 15;
+    will-change: transform;
+}
+
+.playback-head-label {
+    position: absolute;
+    top: 0;
+    left: 2px;
+    background-color: #ff4141;
+    color: #ffffff;
+    font-size: 11px;
+    line-height: 1.2;
+    padding: 2px 5px;
+    font-weight: 700;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.playback-head.flip-left .playback-head-label {
+    left: auto;
+    right: 2px;
+}
+
+/* Footer institutional logos */
+html.light .footer-logo-ozu {
+    filter: invert(1);
+}
+
+html.light .footer-cod-badge {
+    background-color: #181818;
+    padding: 0.45rem 0.75rem;
+    border-radius: 0.5rem;
+}

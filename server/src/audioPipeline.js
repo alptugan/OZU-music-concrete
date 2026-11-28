@@ -349,6 +349,19 @@ class JobQueue {
 }
 
 const defaultQueue = new JobQueue(2);
+const rejectedLufsReports = new Map();
+
+function pruneRejectedLufsReports() {
+    const cutoff = Date.now() - 10 * 60 * 1000;
+    for (const [id, entry] of rejectedLufsReports.entries()) {
+        if (entry.createdAt < cutoff) rejectedLufsReports.delete(id);
+    }
+}
+
+export function getRejectedLufsReport(trackId) {
+    pruneRejectedLufsReports();
+    return rejectedLufsReports.get(trackId) || null;
+}
 
 /**
  * Process a track's audio synchronously (awaitable) or enqueue in the background queue.
@@ -359,6 +372,7 @@ export async function processTrackAudioNow({
     originalExt = ".audio",
     gdriveUrl = null,
     maxBytes = 200 * 1024 * 1024,
+    enforceLufsGate = true,
     storage,
     db,
 }) {
@@ -388,6 +402,26 @@ export async function processTrackAudioNow({
             console.warn(`[audioPipeline] LUFS measurement skipped for track ${trackId}: ${lufsErr.message}`);
         }
 
+        const trackBefore = db.getTrackById(trackId);
+        if (!trackBefore) return null;
+
+        // Hard reject if below -18.0 LUFS
+        if (enforceLufsGate && loudness.lufsIntegrated !== null && loudness.lufsIntegrated < -18.0) {
+            pruneRejectedLufsReports();
+            rejectedLufsReports.set(trackId, {
+                lufs: loudness.lufsIntegrated,
+                lufsRange: loudness.lufsRange,
+                truePeak: loudness.truePeakDb,
+                reason: "too_quiet",
+                createdAt: Date.now(),
+            });
+            if (trackBefore.cover_key) {
+                await storage.deleteObject(trackBefore.cover_key).catch(() => {});
+            }
+            db.deleteTrack(trackId);
+            return null;
+        }
+
         const originalKey = `originals/${trackId}${ext}`;
         await storage.putFile(originalKey, inputPath);
 
@@ -402,6 +436,8 @@ export async function processTrackAudioNow({
         const track = db.getTrackById(trackId);
         if (!track) return null; // Track was deleted while processing
 
+        const needsLufsConfirm = enforceLufsGate && loudness.lufsIntegrated !== null && loudness.lufsIntegrated < -14.0;
+
         return db.markTrackProcessed(trackId, {
             originalKey,
             streamKey,
@@ -410,7 +446,8 @@ export async function processTrackAudioNow({
             lufsIntegrated: loudness.lufsIntegrated,
             lufsRange: loudness.lufsRange,
             truePeakDb: loudness.truePeakDb,
-            status: track.target_status || "pending",
+            status: needsLufsConfirm ? "pending" : track.target_status || "pending",
+            lufsConfirmed: needsLufsConfirm ? 0 : 1,
         });
     } catch (err) {
         if (db.getTrackById(trackId)) {
@@ -459,4 +496,17 @@ export function enqueueLoudnessBackfill(params) {
         .catch((err) => {
             console.error(`[audioPipeline] Track ${params.track.id} LUFS backfill error:`, err.message);
         });
+}
+
+export async function cleanupStaleUnconfirmedTracks({ db, storage }) {
+    const stale = db.listStaleUnconfirmedTracks();
+    for (const track of stale) {
+        await Promise.all([
+            storage.deleteObject(track.original_key).catch(() => {}),
+            storage.deleteObject(track.stream_key).catch(() => {}),
+            storage.deleteObject(track.cover_key).catch(() => {}),
+        ]);
+        db.deleteTrack(track.id);
+    }
+    return stale.length;
 }

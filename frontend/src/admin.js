@@ -1,6 +1,6 @@
-import { apiDelete, apiGet, apiPost } from "./api.js";
+import { apiDelete, apiGet, apiPatch, apiPost } from "./api.js";
 import { showToast } from "./auth.js";
-import { destroyAllPlayers, initPlayer, togglePlay, toggleSpectrogram } from "./player.js";
+import { destroyAllPlayers, formatTime, initPlayer, togglePlay, toggleSpectrogram } from "./player.js";
 import { escapeHtml, renderSongCard } from "./songRenderer.js";
 
 const STATUS_TABS = [
@@ -11,6 +11,14 @@ const STATUS_TABS = [
     { key: "failed", label: "Failed" },
 ];
 
+function getSurname(fullName) {
+    const parts = String(fullName || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+    return parts.length > 0 ? parts[parts.length - 1] : "";
+}
+
 export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountChanged, onViewUserProfile }) {
     const section = document.getElementById("admin-section");
     const sectionTitle = document.getElementById("admin-section-title");
@@ -18,7 +26,9 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     const tabQueueBtn = document.getElementById("admin-tab-queue");
     const tabUsersBtn = document.getElementById("admin-tab-users");
+    const tabTagsBtn = document.getElementById("admin-tab-tags");
     const usersCountBadge = document.getElementById("admin-users-count");
+    const tagsCountBadge = document.getElementById("admin-tags-count");
     const backfillLufsBtn = document.getElementById("admin-backfill-lufs-btn");
 
     const queuePanel = document.getElementById("admin-queue-panel");
@@ -28,24 +38,46 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     const usersPanel = document.getElementById("admin-users-panel");
     const usersSearchInput = document.getElementById("admin-users-search");
+    const usersSortSelect = document.getElementById("admin-users-sort");
     const usersFilterTabs = document.getElementById("admin-users-filter-tabs");
     const usersListEl = document.getElementById("admin-users-list");
     const usersEmptyEl = document.getElementById("admin-users-empty");
+    const addUserBtn = document.getElementById("admin-add-user-btn");
+
+    const tagsPanel = document.getElementById("admin-tags-panel");
+    const addTagForm = document.getElementById("admin-add-tag-form");
+    const addTagInput = document.getElementById("admin-add-tag-input");
+    const tagsListEl = document.getElementById("admin-tags-list");
+
+    const userDialog = document.getElementById("admin-user-dialog");
+    const userForm = document.getElementById("admin-user-form");
+    const userDialogTitle = document.getElementById("admin-user-dialog-title");
+    const userNameInput = document.getElementById("admin-user-name");
+    const userEmailInput = document.getElementById("admin-user-email");
+    const userRoleSelect = document.getElementById("admin-user-role");
+    const userBioInput = document.getElementById("admin-user-bio");
+    const userCancelBtn = document.getElementById("admin-user-cancel-btn");
 
     const rejectDialog = document.getElementById("reject-dialog");
     const rejectForm = document.getElementById("reject-form");
     const rejectNoteInput = document.getElementById("reject-note-input");
     const rejectCancelBtn = document.getElementById("reject-cancel-btn");
 
-    let activePanel = "queue"; // "queue" | "users"
+    let activePanel = "queue"; // "queue" | "users" | "tags"
     let activeStatus = "pending";
     let currentTracks = [];
     let allUsers = [];
+    let allTags = [];
     let userFilter = "all";
     let userSearch = "";
+    let userSort = "newest";
     let rejectingTrackId = null;
+    let editingUserId = null;
+    const expandedUsers = new Set();
+    const userTracksCache = new Map();
 
     rejectCancelBtn?.addEventListener("click", () => rejectDialog?.close());
+    userCancelBtn?.addEventListener("click", () => userDialog?.close());
 
     rejectForm?.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -63,39 +95,93 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
     });
 
+    addUserBtn?.addEventListener("click", () => {
+        editingUserId = null;
+        userForm?.reset();
+        if (userDialogTitle) userDialogTitle.textContent = "Register User";
+        if (userRoleSelect) userRoleSelect.value = "student";
+        userDialog?.showModal();
+    });
+
+    userForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const payload = {
+            name: userNameInput.value.trim(),
+            email: userEmailInput.value.trim(),
+            role: userRoleSelect.value,
+            bio: userBioInput.value.trim(),
+        };
+        try {
+            if (editingUserId) {
+                await apiPatch(`/api/admin/users/${editingUserId}`, payload);
+                showToast("User updated.", "success");
+            } else {
+                await apiPost("/api/admin/users", payload);
+                showToast("User registered.", "success");
+            }
+            userDialog.close();
+            userTracksCache.clear();
+            await loadUsers();
+            onArchiveChanged?.();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
+    addTagForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = addTagInput.value.trim();
+        if (!name) return;
+        try {
+            await apiPost("/api/admin/tags", { name });
+            addTagInput.value = "";
+            showToast(`Tag "${name}" created.`, "success");
+            await loadTags();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    });
+
     function switchAdminPanel(panel) {
         activePanel = panel;
-        const isQueue = panel === "queue";
+        queuePanel?.classList.toggle("hidden", panel !== "queue");
+        usersPanel?.classList.toggle("hidden", panel !== "users");
+        tagsPanel?.classList.toggle("hidden", panel !== "tags");
 
-        queuePanel?.classList.toggle("hidden", !isQueue);
-        usersPanel?.classList.toggle("hidden", isQueue);
+        const tabClass = (active) =>
+            `px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5 ${
+                active ? "bg-primary text-black" : "text-white/70 hover:text-white"
+            }`;
 
-        if (tabQueueBtn && tabUsersBtn) {
-            tabQueueBtn.className = `px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer ${
-                isQueue ? "bg-primary text-black" : "text-white/70 hover:text-white"
-            }`;
-            tabUsersBtn.className = `px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5 ${
-                !isQueue ? "bg-primary text-black" : "text-white/70 hover:text-white"
-            }`;
+        if (tabQueueBtn) tabQueueBtn.className = tabClass(panel === "queue");
+        if (tabUsersBtn) tabUsersBtn.className = tabClass(panel === "users");
+        if (tabTagsBtn) tabTagsBtn.className = tabClass(panel === "tags");
+
+        if (sectionTitle) {
+            sectionTitle.textContent =
+                panel === "queue" ? "Review Queue" : panel === "users" ? "Registered Users" : "Archive Tags";
         }
-
-        if (sectionTitle) sectionTitle.textContent = isQueue ? "Review Queue" : "Registered Users";
         if (sectionSubtitle) {
-            sectionSubtitle.textContent = isQueue
-                ? "Listen to student submissions, inspect spectrograms, and approve tracks to publish them to the archive."
-                : "All student and instructor accounts stored in the archive database.";
+            sectionSubtitle.textContent =
+                panel === "queue"
+                    ? "Listen to student submissions, inspect spectrograms, and approve tracks to publish them to the archive."
+                    : panel === "users"
+                      ? "Click any user row to inspect their uploaded tracks, register new users, or manage profiles."
+                      : "Create, rename, or remove archive tags across all tracks.";
         }
 
-        if (isQueue) {
+        if (panel === "queue") {
             loadQueue();
         } else {
             destroyAllPlayers();
-            loadUsers();
+            if (panel === "users") loadUsers();
+            if (panel === "tags") loadTags();
         }
     }
 
     tabQueueBtn?.addEventListener("click", () => switchAdminPanel("queue"));
     tabUsersBtn?.addEventListener("click", () => switchAdminPanel("users"));
+    tabTagsBtn?.addEventListener("click", () => switchAdminPanel("tags"));
 
     backfillLufsBtn?.addEventListener("click", async () => {
         backfillLufsBtn.disabled = true;
@@ -207,6 +293,61 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
     }
 
+    function renderUserTracksDrawer(drawerEl, tracks) {
+        if (!tracks || tracks.length === 0) {
+            drawerEl.innerHTML = `<p class="text-xs text-white/50 py-2">No uploaded tracks for this user.</p>`;
+            return;
+        }
+        const rowsHtml = tracks
+            .map((t) => {
+                const dur = Number.isFinite(t.duration) && t.duration > 0 ? formatTime(t.duration) : "—";
+                const hasLufs = typeof t.lufs === "number" && Number.isFinite(t.lufs);
+                const lufsWarn = hasLufs && (t.lufs < -16.0 || t.lufs > -13.5);
+                const lufsCell = hasLufs
+                    ? `<span class="inline-flex items-center gap-1 font-mono ${lufsWarn ? "text-amber-300" : "text-white/70"}">${
+                          lufsWarn ? '<span class="material-symbols-outlined text-xs text-amber-400">warning</span>' : ""
+                      }${t.lufs.toFixed(1)} LUFS</span>`
+                    : `<span class="text-white/30">—</span>`;
+
+                return `
+                    <tr class="border-t border-white/5 text-xs">
+                        <td class="py-2 pr-3 font-medium text-white">${escapeHtml(t.title)}</td>
+                        <td class="py-2 pr-3 font-mono text-white/60">${t.year ?? "—"}</td>
+                        <td class="py-2 pr-3"><span class="status-badge status-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></td>
+                        <td class="py-2 pr-3 font-mono text-white/60">${dur}</td>
+                        <td class="py-2 pr-3">${lufsCell}</td>
+                        <td class="py-2 pr-3 text-white/50">${t.sourceType === "gdrive" ? "Google Drive" : "Upload"}</td>
+                        <td class="py-2 text-right">
+                            <button type="button" data-user-track-edit="${t.id}" data-track-owner="${t.userId}"
+                                class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white/80 cursor-pointer">
+                                Edit
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            })
+            .join("");
+
+        drawerEl.innerHTML = `
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="text-[10px] uppercase tracking-wider text-white/40">
+                            <th class="py-1.5 pr-3">Title</th>
+                            <th class="py-1.5 pr-3">Year</th>
+                            <th class="py-1.5 pr-3">Status</th>
+                            <th class="py-1.5 pr-3">Duration</th>
+                            <th class="py-1.5 pr-3">Loudness</th>
+                            <th class="py-1.5 pr-3">Source</th>
+                            <th class="py-1.5 text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            </div>
+        `;
+    }
+
     function renderUsersList() {
         if (!usersListEl) return;
         usersListEl.innerHTML = "";
@@ -216,20 +357,33 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             if (userFilter === "imported" && !u.isImported) return false;
             if (userSearch) {
                 const q = userSearch;
-                return (
-                    (u.name || "").toLowerCase().includes(q) ||
-                    (u.email || "").toLowerCase().includes(q)
-                );
+                return (u.name || "").toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q);
             }
             return true;
+        });
+
+        filtered.sort((a, b) => {
+            if (userSort === "oldest") {
+                return (a.createdAt || "").localeCompare(b.createdAt || "") || a.id - b.id;
+            }
+            if (userSort === "name") {
+                return (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" });
+            }
+            if (userSort === "surname") {
+                const sA = getSurname(a.name);
+                const sB = getSurname(b.name);
+                return sA.localeCompare(sB, undefined, { sensitivity: "base" }) ||
+                    (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" });
+            }
+            // newest
+            return (b.createdAt || "").localeCompare(a.createdAt || "") || b.id - a.id;
         });
 
         usersEmptyEl?.classList.toggle("hidden", filtered.length > 0);
 
         filtered.forEach((u) => {
-            const row = document.createElement("div");
-            row.className =
-                "p-4 rounded-lg bg-surface-container-low border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-4";
+            const card = document.createElement("div");
+            card.className = "rounded-lg bg-surface-container-low border border-white/5 overflow-hidden";
 
             const initials = (u.name || "U").slice(0, 1).toUpperCase();
             const avatarHtml = u.avatarUrl
@@ -245,25 +399,53 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                 ? `<span class="px-2 py-0.5 rounded bg-white/5 text-white/50 text-[10px] uppercase tracking-wider font-bold">Imported</span>`
                 : `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] uppercase tracking-wider font-bold">Google OZU</span>`;
 
-            row.innerHTML = `
-                <div class="flex items-center gap-3.5 min-w-0">
-                    ${avatarHtml}
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <button type="button" data-admin-user-id="${u.id}" class="font-headline font-bold text-white hover:text-primary transition-colors text-left truncate cursor-pointer">${escapeHtml(u.name)}</button>
-                            ${roleBadge}
-                            ${sourceBadge}
+            const isExpanded = expandedUsers.has(u.id);
+
+            card.innerHTML = `
+                <div data-user-card-toggle="${u.id}" class="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors">
+                    <div class="flex items-center gap-3.5 min-w-0">
+                        ${avatarHtml}
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <button type="button" data-admin-user-profile="${u.id}" class="font-headline font-bold text-white hover:text-primary transition-colors text-left truncate cursor-pointer">${escapeHtml(u.name)}</button>
+                                ${roleBadge}
+                                ${sourceBadge}
+                            </div>
+                            <p class="text-xs text-white/50 truncate">${escapeHtml(u.email)}</p>
                         </div>
-                        <p class="text-xs text-white/50 truncate">${escapeHtml(u.email)}</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 flex-shrink-0">
+                        <div class="flex items-center gap-3 text-xs font-mono text-white/60 mr-2">
+                            <span><strong class="text-emerald-300">${u.approvedTracks ?? 0}</strong> approved</span>
+                            <span><strong class="text-primary">${u.pendingTracks ?? 0}</strong> pending</span>
+                            <span><strong class="text-white">${u.totalTracks ?? 0}</strong> total</span>
+                        </div>
+                        <button type="button" data-admin-user-edit="${u.id}" class="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white/80 cursor-pointer">Edit</button>
+                        <button type="button" data-admin-user-delete="${u.id}" class="px-2.5 py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/25 text-[10px] font-bold uppercase tracking-wider text-red-300 cursor-pointer">Delete</button>
+                        <span class="material-symbols-outlined text-white/50 transition-transform ${isExpanded ? "rotate-180" : ""}">expand_more</span>
                     </div>
                 </div>
-                <div class="flex items-center gap-4 text-xs font-mono text-white/60 flex-shrink-0">
-                    <span title="Approved tracks"><strong class="text-emerald-300">${u.approvedTracks ?? 0}</strong> approved</span>
-                    <span title="Pending tracks"><strong class="text-primary">${u.pendingTracks ?? 0}</strong> pending</span>
-                    <span title="Total tracks"><strong class="text-white">${u.totalTracks ?? 0}</strong> total</span>
+                <div id="user-tracks-drawer-${u.id}" class="${isExpanded ? "" : "hidden"} px-4 pb-4 pt-2 border-t border-white/5 bg-black/20">
+                    <p class="text-xs text-white/50">Loading tracks…</p>
                 </div>
             `;
-            usersListEl.appendChild(row);
+            usersListEl.appendChild(card);
+
+            if (isExpanded) {
+                const drawer = card.querySelector(`#user-tracks-drawer-${u.id}`);
+                if (userTracksCache.has(u.id)) {
+                    renderUserTracksDrawer(drawer, userTracksCache.get(u.id));
+                } else {
+                    apiGet(`/api/admin/users/${u.id}/tracks`)
+                        .then((d) => {
+                            userTracksCache.set(u.id, d.tracks || []);
+                            renderUserTracksDrawer(drawer, d.tracks || []);
+                        })
+                        .catch((err) => {
+                            drawer.innerHTML = `<p class="text-xs text-red-300">${escapeHtml(err.message)}</p>`;
+                        });
+                }
+            }
         });
     }
 
@@ -278,8 +460,80 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
     }
 
+    function renderTagsList() {
+        if (!tagsListEl) return;
+        tagsListEl.innerHTML = "";
+        allTags.forEach((tag) => {
+            const row = document.createElement("div");
+            row.className =
+                "p-3.5 rounded-lg bg-surface-container-low border border-white/5 flex items-center justify-between gap-4";
+            row.innerHTML = `
+                <div class="flex items-center gap-3 min-w-0">
+                    <span class="px-2.5 py-1 rounded bg-surface-container-highest text-primary text-xs font-bold uppercase tracking-wider">${escapeHtml(tag.name)}</span>
+                    <span class="text-xs font-mono text-white/50">${tag.trackCount} track(s)</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" data-admin-tag-rename="${tag.id}" class="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white/80 cursor-pointer">Rename</button>
+                    <button type="button" data-admin-tag-delete="${tag.id}" class="px-2.5 py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/25 text-[10px] font-bold uppercase tracking-wider text-red-300 cursor-pointer">Delete</button>
+                </div>
+            `;
+            tagsListEl.appendChild(row);
+        });
+    }
+
+    async function loadTags() {
+        try {
+            const data = await apiGet("/api/admin/tags");
+            allTags = data.tags || [];
+            if (tagsCountBadge) tagsCountBadge.textContent = String(allTags.length);
+            renderTagsList();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    }
+
+    tagsListEl?.addEventListener("click", async (e) => {
+        const renameBtn = e.target.closest("[data-admin-tag-rename]");
+        if (renameBtn) {
+            const id = Number(renameBtn.dataset.adminTagRename);
+            const tag = allTags.find((t) => t.id === id);
+            if (!tag) return;
+            const nextName = window.prompt(`Rename tag "${tag.name}" to:`, tag.name);
+            if (!nextName || nextName.trim() === tag.name) return;
+            try {
+                await apiPatch(`/api/admin/tags/${id}`, { name: nextName.trim() });
+                showToast("Tag renamed across all tracks.", "success");
+                await loadTags();
+                onArchiveChanged?.();
+            } catch (err) {
+                showToast(err.message, "error");
+            }
+            return;
+        }
+
+        const deleteBtn = e.target.closest("[data-admin-tag-delete]");
+        if (deleteBtn) {
+            const id = Number(deleteBtn.dataset.adminTagDelete);
+            const tag = allTags.find((t) => t.id === id);
+            if (!window.confirm(`Delete tag "${tag?.name || ""}" and remove it from all tracks?`)) return;
+            try {
+                await apiDelete(`/api/admin/tags/${id}`);
+                showToast("Tag deleted.", "info");
+                await loadTags();
+                onArchiveChanged?.();
+            } catch (err) {
+                showToast(err.message, "error");
+            }
+        }
+    });
+
     usersSearchInput?.addEventListener("input", (e) => {
         userSearch = e.target.value.toLowerCase().trim();
+        renderUsersList();
+    });
+
+    usersSortSelect?.addEventListener("change", (e) => {
+        userSort = e.target.value;
         renderUsersList();
     });
 
@@ -290,18 +544,74 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         usersFilterTabs.querySelectorAll(".user-filter-btn").forEach((el) => {
             const active = el.dataset.userFilter === userFilter;
             el.className = `user-filter-btn px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer ${
-                active
-                    ? "bg-primary text-black"
-                    : "bg-surface-container text-white/70 border border-white/10"
+                active ? "bg-primary text-black" : "bg-surface-container text-white/70 border border-white/10"
             }`;
         });
         renderUsersList();
     });
 
-    usersListEl?.addEventListener("click", (e) => {
-        const userBtn = e.target.closest("[data-admin-user-id]");
-        if (userBtn) {
-            onViewUserProfile?.(Number(userBtn.dataset.adminUserId));
+    usersListEl?.addEventListener("click", async (e) => {
+        const trackEditBtn = e.target.closest("[data-user-track-edit]");
+        if (trackEditBtn) {
+            e.stopPropagation();
+            const trackId = Number(trackEditBtn.dataset.userTrackEdit);
+            const ownerId = Number(trackEditBtn.dataset.trackOwner);
+            const tracks = userTracksCache.get(ownerId) || [];
+            const target = tracks.find((t) => t.id === trackId);
+            if (target) onEditTrack?.(target);
+            return;
+        }
+
+        const profileBtn = e.target.closest("[data-admin-user-profile]");
+        if (profileBtn) {
+            e.stopPropagation();
+            onViewUserProfile?.(Number(profileBtn.dataset.adminUserProfile));
+            return;
+        }
+
+        const editBtn = e.target.closest("[data-admin-user-edit]");
+        if (editBtn) {
+            e.stopPropagation();
+            const id = Number(editBtn.dataset.adminUserEdit);
+            const user = allUsers.find((u) => u.id === id);
+            if (!user) return;
+            editingUserId = id;
+            if (userDialogTitle) userDialogTitle.textContent = "Edit User";
+            userNameInput.value = user.name || "";
+            userEmailInput.value = user.email || "";
+            userRoleSelect.value = user.role || "student";
+            userBioInput.value = user.bio || "";
+            userDialog?.showModal();
+            return;
+        }
+
+        const deleteBtn = e.target.closest("[data-admin-user-delete]");
+        if (deleteBtn) {
+            e.stopPropagation();
+            const id = Number(deleteBtn.dataset.adminUserDelete);
+            const user = allUsers.find((u) => u.id === id);
+            if (!window.confirm(`Delete user "${user?.name || ""}"? Their existing tracks will remain archived without an owner.`)) return;
+            try {
+                await apiDelete(`/api/admin/users/${id}`);
+                expandedUsers.delete(id);
+                userTracksCache.delete(id);
+                showToast("User deleted.", "info");
+                await loadUsers();
+            } catch (err) {
+                showToast(err.message, "error");
+            }
+            return;
+        }
+
+        const toggleRow = e.target.closest("[data-user-card-toggle]");
+        if (toggleRow) {
+            const id = Number(toggleRow.dataset.userCardToggle);
+            if (expandedUsers.has(id)) {
+                expandedUsers.delete(id);
+            } else {
+                expandedUsers.add(id);
+            }
+            renderUsersList();
         }
     });
 
@@ -330,6 +640,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             try {
                 await apiPost(`/api/admin/tracks/${id}/approve`, {});
                 showToast("Track approved and published.", "success");
+                userTracksCache.clear();
                 await loadQueue();
                 onArchiveChanged?.();
             } catch (err) {
@@ -373,6 +684,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             if (!window.confirm("Permanently delete this track and its audio files?")) return;
             try {
                 await apiDelete(`/api/tracks/${id}`);
+                userTracksCache.clear();
                 showToast("Track deleted.", "info");
                 await loadQueue();
                 onArchiveChanged?.();
@@ -383,7 +695,8 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     });
 
     async function load() {
-        await loadUsers();
+        userTracksCache.clear();
+        await Promise.all([loadUsers(), loadTags()]);
         if (activePanel === "queue") {
             await loadQueue();
         }

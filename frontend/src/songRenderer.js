@@ -98,7 +98,11 @@ export function renderSongCard(song, container, options = {}) {
     const durationText = Number.isFinite(song.duration) && song.duration > 0 ? formatTime(song.duration) : "&mdash;";
 
     const hasLufs = typeof song.lufs === "number" && Number.isFinite(song.lufs);
+    const lufsOutOfRange = hasLufs && (song.lufs < -16.0 || song.lufs > -13.5);
     const lufsParts = hasLufs ? [`Integrated: ${song.lufs.toFixed(1)} LUFS`] : [];
+    if (lufsOutOfRange) {
+        lufsParts.unshift("Target range: -16.0 to -13.5 LUFS");
+    }
     if (typeof song.truePeak === "number" && Number.isFinite(song.truePeak)) {
         lufsParts.push(`True Peak: ${song.truePeak.toFixed(1)} dBFS`);
     }
@@ -106,10 +110,13 @@ export function renderSongCard(song, container, options = {}) {
         lufsParts.push(`LRA: ${song.lufsRange.toFixed(1)} LU`);
     }
     const isHotPeak = typeof song.truePeak === "number" && song.truePeak > -0.1;
+    const warnIconHtml = lufsOutOfRange
+        ? `<span class="material-symbols-outlined text-[14px] leading-none text-amber-400" aria-label="Loudness outside target range">warning</span>`
+        : "";
     const lufsBadgeHtml = hasLufs
-        ? `<span title="${escapeHtml(lufsParts.join(" · "))}" class="px-2 py-0.5 rounded bg-surface-container-highest border ${
-              isHotPeak ? "border-amber-500/40 text-amber-300" : "border-white/10 text-white/70"
-          } text-[11px] font-mono">${song.lufs.toFixed(1)} LUFS</span>`
+        ? `<span title="${escapeHtml(lufsParts.join(" · "))}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-highest border ${
+              lufsOutOfRange || isHotPeak ? "border-amber-500/40 text-amber-300" : "border-white/10 text-white/70"
+          } text-[11px] font-mono">${warnIconHtml}<span>${song.lufs.toFixed(1)} LUFS</span></span>`
         : "";
 
     const waveformSection = canPlay

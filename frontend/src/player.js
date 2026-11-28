@@ -65,8 +65,25 @@ function getEffectiveDuration(song, ws) {
     return Number.isFinite(wsDur) && wsDur > 0 ? wsDur : 0;
 }
 
+function ensurePlayheadElement(container) {
+    let head = container.querySelector(".playback-head");
+    if (!head) {
+        head = document.createElement("div");
+        head.className = "playback-head hidden";
+        const label = document.createElement("span");
+        label.className = "playback-head-label";
+        label.textContent = "0:00";
+        head.appendChild(label);
+        container.appendChild(head);
+    }
+    return {
+        head,
+        label: head.querySelector(".playback-head-label"),
+    };
+}
+
 /**
- * Attach event listeners and smooth 60fps progress interpolation to a wavesurfer instance.
+ * Attach event listeners and monotonic 60fps progress + red playhead interpolation.
  */
 function attachPlayerEvents(playerData, song, container, audioEl) {
     const { ws } = playerData;
@@ -76,18 +93,26 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     const timeEl = card.querySelector(`#time-${song.id}`);
     const durationEl = card.querySelector(`#duration-${song.id}`);
     const playBtn = card.querySelector(`[data-play-id="${song.id}"]`);
+    const { head: playheadEl, label: playheadLabel } = ensurePlayheadElement(container);
 
     if (durationEl && Number.isFinite(song.duration) && song.duration > 0) {
         durationEl.textContent = formatTime(song.duration);
     }
 
+    // Prevent WaveSurfer's internal timer & coarse media timeupdate from jumping the scrubber while playing
+    const origUpdateProgress = ws.updateProgress.bind(ws);
+    ws.updateProgress = (t = ws.getCurrentTime()) => {
+        if (ws.isPlaying()) return t;
+        return origUpdateProgress(t);
+    };
+
     let lastFormattedTime = "";
     function setDisplayedTime(seconds) {
-        if (!timeEl) return;
         const formatted = formatTime(seconds);
         if (formatted !== lastFormattedTime) {
             lastFormattedTime = formatted;
-            timeEl.textContent = formatted;
+            if (timeEl) timeEl.textContent = formatted;
+            if (playheadLabel) playheadLabel.textContent = formatted;
         }
     }
 
@@ -98,45 +123,78 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
         }
     }
 
-    function renderSmoothAt(seconds) {
+    function updatePlayheadPosition(ratio, visible) {
+        if (!playheadEl) return;
+        if (!visible) {
+            playheadEl.classList.add("hidden");
+            return;
+        }
+        playheadEl.classList.remove("hidden");
+        const width = container.clientWidth || 0;
+        if (width <= 0) return;
+        const clampedX = Math.max(0, Math.min(width - 2, ratio * width));
+        playheadEl.style.transform = `translate3d(${clampedX}px, 0, 0)`;
+        if (playheadLabel) {
+            const labelWidth = playheadLabel.offsetWidth || 36;
+            playheadEl.classList.toggle("flip-left", clampedX + labelWidth + 6 > width);
+        }
+    }
+
+    function renderSmoothAt(seconds, showPlayhead) {
         const duration = getEffectiveDuration(song, ws);
         if (duration <= 0) return;
         const ratio = Math.max(0, Math.min(1, seconds / duration));
         ws.renderer?.renderProgress(ratio, ws.isPlaying());
         setDisplayedTime(seconds);
+        updatePlayheadPosition(ratio, showPlayhead);
     }
 
-    function anchorClock(seconds) {
-        playerData.lastMediaTime = seconds;
+    function snapClock(seconds) {
+        const safe = Math.max(0, seconds || 0);
+        playerData.renderedTime = safe;
+        playerData.lastMediaTime = safe;
         playerData.lastPerfNow = performance.now();
     }
 
     function startSmoothLoop() {
         stopSmoothLoop();
-        // Disable WaveSurfer's internal rAF timer while playing so our smooth interpolator owns progress
         ws.timer?.stop();
-        anchorClock(audioEl ? audioEl.currentTime : ws.getCurrentTime());
+        snapClock(audioEl ? audioEl.currentTime : ws.getCurrentTime());
 
         const step = (now) => {
             if (!ws.isPlaying()) {
                 playerData.smoothRafId = null;
                 return;
             }
+            ws.timer?.stop();
+
+            const dt = Math.min(0.05, Math.max(0, (now - playerData.lastPerfNow) / 1000));
+            playerData.lastPerfNow = now;
+
             const mediaTime = audioEl ? audioEl.currentTime : ws.getCurrentTime();
             const rate = audioEl?.playbackRate || 1;
             const duration = getEffectiveDuration(song, ws);
 
-            if (Math.abs(mediaTime - playerData.lastMediaTime) > 0.002) {
-                playerData.lastMediaTime = mediaTime;
-                playerData.lastPerfNow = now;
+            if (!playerData.isBuffering && !(audioEl && audioEl.seeking)) {
+                playerData.renderedTime += dt * rate;
             }
 
-            const elapsed = playerData.isBuffering
-                ? 0
-                : Math.min(0.35, ((now - playerData.lastPerfNow) / 1000) * rate);
-            const smoothTime = duration > 0 ? Math.min(duration, playerData.lastMediaTime + elapsed) : mediaTime;
+            // Reconcile smoothly with HTML5 audio clock without ever jittering backward on coarse ticks
+            if (Math.abs(mediaTime - playerData.lastMediaTime) > 0.001) {
+                playerData.lastMediaTime = mediaTime;
+                const diff = mediaTime - playerData.renderedTime;
+                if (Math.abs(diff) > 0.35) {
+                    playerData.renderedTime = mediaTime;
+                } else if (diff > 0) {
+                    playerData.renderedTime += diff * 0.25;
+                }
+            }
 
-            renderSmoothAt(smoothTime);
+            if (duration > 0) {
+                playerData.renderedTime = Math.max(0, Math.min(duration, playerData.renderedTime));
+            }
+
+            renderSmoothAt(playerData.renderedTime, true);
             playerData.smoothRafId = requestAnimationFrame(step);
         };
 
@@ -146,18 +204,17 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     if (audioEl) {
         audioEl.addEventListener("waiting", () => {
             playerData.isBuffering = true;
-            anchorClock(audioEl.currentTime);
         });
         audioEl.addEventListener("stalled", () => {
             playerData.isBuffering = true;
         });
         audioEl.addEventListener("playing", () => {
             playerData.isBuffering = false;
-            anchorClock(audioEl.currentTime);
+            snapClock(audioEl.currentTime);
         });
         audioEl.addEventListener("seeked", () => {
-            anchorClock(audioEl.currentTime);
-            renderSmoothAt(audioEl.currentTime);
+            snapClock(audioEl.currentTime);
+            renderSmoothAt(audioEl.currentTime, ws.isPlaying() || audioEl.currentTime > 0);
         });
     }
 
@@ -174,17 +231,16 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     });
 
     ws.on("seeking", (currentTime) => {
-        anchorClock(currentTime);
-        renderSmoothAt(currentTime);
+        snapClock(currentTime);
+        renderSmoothAt(currentTime, ws.isPlaying() || currentTime > 0);
     });
 
     ws.on("interaction", (newTime) => {
-        anchorClock(newTime);
-        renderSmoothAt(newTime);
+        snapClock(newTime);
+        renderSmoothAt(newTime, ws.isPlaying() || newTime > 0);
     });
 
     ws.on("timeupdate", (currentTime) => {
-        // When paused, allow seek/reset updates; while playing, the 60fps loop drives rendering smoothly
         if (!ws.isPlaying()) {
             setDisplayedTime(currentTime);
         }
@@ -207,8 +263,8 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     ws.on("pause", () => {
         stopSmoothLoop();
         const current = audioEl ? audioEl.currentTime : ws.getCurrentTime();
-        anchorClock(current);
-        renderSmoothAt(current);
+        snapClock(current);
+        renderSmoothAt(current, current > 0);
         if (playBtn) {
             playBtn.querySelector(".material-symbols-outlined").textContent = "play_arrow";
         }
@@ -216,6 +272,8 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
 
     ws.on("finish", () => {
         stopSmoothLoop();
+        snapClock(0);
+        updatePlayheadPosition(0, false);
         if (card && card.classList) card.classList.remove("active");
         if (playBtn) {
             playBtn.querySelector(".material-symbols-outlined").textContent = "play_arrow";
@@ -242,16 +300,17 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
         barGap: 1,
         barRadius: 2,
         height: 80,
+        cursorWidth: 0,
         dragToSeek: true,
         normalize: true,
         sampleRate: 12000,
         media: mediaEl,
         plugins: [
             Hover.create({
-                lineColor: "#ff4141",
-                lineWidth: 1,
-                labelBackground: "#333333aa",
-                labelColor: "#fff",
+                lineColor: "rgba(255, 65, 65, 0.38)",
+                lineWidth: 2,
+                labelBackground: "rgba(255, 65, 65, 0.35)",
+                labelColor: "rgba(255, 255, 255, 0.82)",
                 labelSize: "11px",
                 labelPreferLeft: false,
             }),
@@ -321,6 +380,7 @@ export function initPlayer(song, waveformSelector) {
         spectrogramCreating: false,
         hasRealDecodedAudio: !hasPrecomputedPeaks,
         smoothRafId: null,
+        renderedTime: 0,
         lastMediaTime: 0,
         lastPerfNow: 0,
         isBuffering: false,

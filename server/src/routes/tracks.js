@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import multer from "multer";
-import { enqueueTrackProcessing, extractGDriveFileId } from "../audioPipeline.js";
+import { enqueueTrackProcessing, extractGDriveFileId, getRejectedLufsReport } from "../audioPipeline.js";
 
 const ALLOWED_AUDIO_EXTS = new Set([".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".webm"]);
 const ALLOWED_IMAGE_MIME = new Map([
@@ -99,6 +99,64 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
         });
     });
 
+    router.get("/:id/status", requireAuth, (req, res) => {
+        const trackId = Number(req.params.id);
+        if (!Number.isInteger(trackId) || trackId <= 0) {
+            return res.status(400).json({ error: "Invalid track ID." });
+        }
+
+        const rejected = getRejectedLufsReport(trackId);
+        if (rejected) {
+            return res.json({
+                status: "rejected_too_quiet",
+                lufs: rejected.lufs,
+                lufsRange: rejected.lufsRange,
+                truePeak: rejected.truePeak,
+            });
+        }
+
+        const track = db.getTrackById(trackId);
+        if (!track) {
+            return res.status(404).json({ error: "Track not found." });
+        }
+
+        if (track.user_id !== req.user.id && req.user.role !== "admin") {
+            return res.status(403).json({ error: "Forbidden." });
+        }
+
+        if (track.status !== "processing" && track.status !== "failed" && track.lufs_confirmed === 0) {
+            return res.json({
+                status: "awaiting_lufs_confirm",
+                track: db.formatTrack(track, { includeOwnerDetails: true }),
+            });
+        }
+
+        return res.json({
+            status: track.status,
+            track: db.formatTrack(track, { includeOwnerDetails: true }),
+        });
+    });
+
+    router.post("/:id/confirm-lufs", requireAuth, (req, res) => {
+        const trackId = Number(req.params.id);
+        if (!Number.isInteger(trackId) || trackId <= 0) {
+            return res.status(400).json({ error: "Invalid track ID." });
+        }
+
+        const track = db.getTrackById(trackId);
+        if (!track) {
+            return res.status(404).json({ error: "Track not found." });
+        }
+
+        if (track.user_id !== req.user.id && req.user.role !== "admin") {
+            return res.status(403).json({ error: "You do not have permission to confirm this track." });
+        }
+
+        const finalStatus = track.target_status || "pending";
+        const updated = db.setTrackLufsConfirmed(trackId, 1, finalStatus);
+        res.json({ track: db.formatTrack(updated, { includeOwnerDetails: true }) });
+    });
+
     router.post(
         "/",
         requireAuth,
@@ -166,6 +224,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     lufsIntegrated: clientLufs,
                     targetStatus: publishImmediately ? "approved" : "pending",
                 });
+                db.ensureTagsExist(tags);
 
                 if (coverFile) {
                     const coverExt = ALLOWED_IMAGE_MIME.get(coverFile.mimetype) || ".jpg";
@@ -251,6 +310,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             }
 
             const updated = db.updateTrackMeta(trackId, { title, description, year, tags, artistName });
+            db.ensureTagsExist(tags);
             res.json({
                 track: db.formatTrack(updated, {
                     includeOwnerDetails: true,
