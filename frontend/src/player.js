@@ -1,9 +1,11 @@
 import WaveSurfer from "wavesurfer.js";
-import Spectrogram from "wavesurfer.js/dist/plugins/spectrogram.esm.js";
 import Hover from "wavesurfer.js/dist/plugins/hover.esm.js";
 
 // Store all active wavesurfer instances keyed by song id
 const players = new Map();
+
+const LOG_TICKS = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20];
+const LIN_TICKS = [20000, 16000, 12000, 8000, 4000, 0];
 
 /**
  * Create canvas gradient for waveform (SoundCloud style).
@@ -44,6 +46,14 @@ export function formatTime(seconds) {
     const min = Math.floor(seconds / 60);
     const sec = Math.floor(seconds % 60);
     return `${min}:${sec.toString().padStart(2, "0")}`;
+}
+
+function formatFrequency(hz) {
+    if (hz >= 1000) {
+        const khz = hz / 1000;
+        return Number.isInteger(khz) || khz >= 10 ? `${Math.round(khz)} kHz` : `${khz.toFixed(1)} kHz`;
+    }
+    return `${Math.round(hz)} Hz`;
 }
 
 /**
@@ -124,21 +134,40 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     }
 
     function updatePlayheadPosition(ratio, visible) {
-        if (!playheadEl) return;
-        if (!visible) {
-            playheadEl.classList.add("hidden");
-            return;
+        if (playheadEl) {
+            if (!visible) {
+                playheadEl.classList.add("hidden");
+            } else {
+                playheadEl.classList.remove("hidden");
+                const width = container.clientWidth || 0;
+                if (width > 0) {
+                    const clampedX = Math.max(0, Math.min(width - 2, ratio * width));
+                    playheadEl.style.transform = `translate3d(${clampedX}px, 0, 0)`;
+                    if (playheadLabel) {
+                        const labelWidth = playheadLabel.offsetWidth || 36;
+                        playheadEl.classList.toggle("flip-left", clampedX + labelWidth + 6 > width);
+                    }
+                }
+            }
         }
-        playheadEl.classList.remove("hidden");
-        const width = container.clientWidth || 0;
-        if (width <= 0) return;
-        const clampedX = Math.max(0, Math.min(width - 2, ratio * width));
-        playheadEl.style.transform = `translate3d(${clampedX}px, 0, 0)`;
-        if (playheadLabel) {
-            const labelWidth = playheadLabel.offsetWidth || 36;
-            playheadEl.classList.toggle("flip-left", clampedX + labelWidth + 6 > width);
+
+        const specPlayhead = playerData.specPlayheadEl;
+        const specViewer = playerData.specViewerEl;
+        if (specPlayhead && specViewer) {
+            if (!visible) {
+                specPlayhead.classList.add("hidden");
+            } else {
+                specPlayhead.classList.remove("hidden");
+                const sw = specViewer.clientWidth || 0;
+                if (sw > 0) {
+                    const sx = Math.max(0, Math.min(sw - 2, ratio * sw));
+                    specPlayhead.style.transform = `translate3d(${sx}px, 0, 0)`;
+                }
+            }
         }
     }
+
+    playerData.syncPlayhead = (ratio, visible) => updatePlayheadPosition(ratio, visible);
 
     function renderSmoothAt(seconds, showPlayhead) {
         const duration = getEffectiveDuration(song, ws);
@@ -179,7 +208,6 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
                 playerData.renderedTime += dt * rate;
             }
 
-            // Reconcile smoothly with HTML5 audio clock without ever jittering backward on coarse ticks
             if (Math.abs(mediaTime - playerData.lastMediaTime) > 0.001) {
                 playerData.lastMediaTime = mediaTime;
                 const diff = mediaTime - playerData.renderedTime;
@@ -371,15 +399,17 @@ export function initPlayer(song, waveformSelector) {
 
     const playerData = {
         ws,
+        song,
         audioEl: hasPrecomputedPeaks ? audio : ws.getMediaElement?.() || null,
         audioUrl,
         container,
         card: container.closest(".song-card") || document,
-        spectrogramPlugin: null,
+        spectrogramRendered: false,
         spectrogramVisible: false,
-        spectrogramCreating: false,
         spectrogramScale: "logarithmic",
-        hasRealDecodedAudio: !hasPrecomputedPeaks,
+        specViewerEl: null,
+        specPlayheadEl: null,
+        syncPlayhead: null,
         smoothRafId: null,
         renderedTime: 0,
         lastMediaTime: 0,
@@ -398,48 +428,116 @@ export function initPlayer(song, waveformSelector) {
     return ws;
 }
 
-async function ensureRealDecodedAudio(playerData) {
-    if (playerData.hasRealDecodedAudio) return;
+function renderAxisTicks(axisEl, scale) {
+    if (!axisEl) return;
+    axisEl.innerHTML = "";
+    const isLin = scale === "linear";
+    const ticks = isLin ? LIN_TICKS : LOG_TICKS;
+    const minLog = Math.log10(20);
+    const maxLog = Math.log10(20000);
 
-    const res = await fetch(playerData.audioUrl, { credentials: "same-origin" });
-    if (!res.ok) {
-        throw new Error(`Failed to fetch audio for spectrogram (${res.status})`);
-    }
-    const arrayBuffer = await res.arrayBuffer();
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const audioCtx = new AudioCtx({ sampleRate: 44100 });
-    try {
-        const decodedBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-        playerData.ws.decodedData = decodedBuffer;
-        playerData.hasRealDecodedAudio = true;
-    } finally {
-        await audioCtx.close().catch(() => {});
-    }
+    ticks.forEach((hz) => {
+        const pctFromTop = isLin
+            ? ((20000 - hz) / 20000) * 100
+            : ((maxLog - Math.log10(hz)) / (maxLog - minLog)) * 100;
+        const clampedTop = Math.max(3.5, Math.min(96.5, pctFromTop));
+
+        const tick = document.createElement("span");
+        tick.className = "spec-axis-tick";
+        tick.style.top = `${clampedTop}%`;
+        tick.textContent = formatFrequency(hz);
+        axisEl.appendChild(tick);
+    });
 }
 
-function createSpectrogramPlugin(playerData, songId) {
+function buildSpectrogramViewer(playerData, songId) {
     const scope = playerData.card || document;
-    const spectrogramContainer = scope.querySelector(`#spectrogram-${songId}`);
-    const scale = playerData.spectrogramScale === "linear" ? "linear" : "logarithmic";
-    const plugin = playerData.ws.registerPlugin(
-        Spectrogram.create({
-            container: spectrogramContainer || undefined,
-            labels: true,
-            height: 256,
-            splitChannels: false,
-            scale,
-            frequencyMin: scale === "logarithmic" ? 20 : 0,
-            frequencyMax: 20000,
-            fftSamples: 1024,
-            labelsColor: "#a0a0a0",
-            labelsBackground: "#0a0a0abb",
-            sampleRate: 44100,
-        }),
-    );
-    if (plugin.wrapper) {
-        plugin.wrapper.style.display = "";
-    }
-    return plugin;
+    const specContainer = scope.querySelector(`#spectrogram-${songId}`);
+    if (!specContainer) return;
+
+    const scaleParam = playerData.spectrogramScale === "linear" ? "lin" : "log";
+
+    specContainer.innerHTML = `
+        <div class="spec-viewer">
+            <img class="spec-image" src="/api/tracks/${songId}/spectrogram?scale=${scaleParam}" alt="Frequency spectrogram" draggable="false" />
+            <div class="spec-axis"></div>
+            <div class="spec-playhead hidden"></div>
+            <div class="spec-hover-line hidden"></div>
+            <div class="spec-hover-label hidden"></div>
+            <div class="spec-loading">
+                <div class="spinner"></div>
+                <span>Loading spectrogram…</span>
+            </div>
+        </div>
+    `;
+
+    const viewer = specContainer.querySelector(".spec-viewer");
+    const img = specContainer.querySelector(".spec-image");
+    const axis = specContainer.querySelector(".spec-axis");
+    const playhead = specContainer.querySelector(".spec-playhead");
+    const hoverLine = specContainer.querySelector(".spec-hover-line");
+    const hoverLabel = specContainer.querySelector(".spec-hover-label");
+    const loader = specContainer.querySelector(".spec-loading");
+
+    playerData.specViewerEl = viewer;
+    playerData.specPlayheadEl = playhead;
+    renderAxisTicks(axis, playerData.spectrogramScale);
+
+    img.addEventListener("load", () => {
+        loader?.classList.add("hidden");
+    });
+
+    img.addEventListener("error", () => {
+        if (loader) {
+            loader.innerHTML = `<span class="text-red-300 text-xs">Failed to load spectrogram.</span>`;
+        }
+    });
+
+    viewer.addEventListener("pointermove", (e) => {
+        const rect = viewer.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        const x = Math.max(0, Math.min(rect.width - 1, e.clientX - rect.left));
+        const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+        const xRatio = x / rect.width;
+        const yFracFromBottom = 1 - y / rect.height;
+
+        const isLin = playerData.spectrogramScale === "linear";
+        const hz = isLin
+            ? yFracFromBottom * 20000
+            : Math.pow(10, Math.log10(20) + yFracFromBottom * (Math.log10(20000) - Math.log10(20)));
+
+        const dur = getEffectiveDuration(playerData.song, playerData.ws);
+        const timeStr = dur > 0 ? formatTime(xRatio * dur) : "";
+        const freqStr = formatFrequency(hz);
+
+        hoverLine.classList.remove("hidden");
+        hoverLine.style.transform = `translate3d(${x}px, 0, 0)`;
+
+        hoverLabel.classList.remove("hidden");
+        hoverLabel.textContent = timeStr ? `${freqStr} · ${timeStr}` : freqStr;
+
+        const lw = hoverLabel.offsetWidth || 84;
+        const lh = hoverLabel.offsetHeight || 20;
+        const labelX = x + lw + 10 > rect.width ? Math.max(4, x - lw - 6) : x + 6;
+        const labelY = Math.max(4, Math.min(rect.height - lh - 4, y - lh - 4));
+        hoverLabel.style.transform = `translate3d(${labelX}px, ${labelY}px, 0)`;
+    });
+
+    viewer.addEventListener("pointerleave", () => {
+        hoverLine.classList.add("hidden");
+        hoverLabel.classList.add("hidden");
+    });
+
+    viewer.addEventListener("click", (e) => {
+        const rect = viewer.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        playerData.ws.seekTo(ratio);
+        playerData.syncPlayhead?.(ratio, true);
+    });
+
+    playerData.spectrogramRendered = true;
 }
 
 function updateScaleButtonsUi(scope, songId, scale) {
@@ -454,45 +552,27 @@ function updateScaleButtonsUi(scope, songId, scale) {
 
 /**
  * Toggle spectrogram visibility below the waveform.
- * Lazily decodes full audio only when the user requests the spectrogram.
+ * Uses server-cached 1200x256 PNGs so display is instant.
  */
-export async function toggleSpectrogram(songId) {
+export function toggleSpectrogram(songId) {
     const playerData = players.get(songId);
     if (!playerData) return;
 
-    const { card, container: waveformContainer } = playerData;
-    const scope = card || document;
+    const scope = playerData.card || document;
     const toggleBtn = scope.querySelector(`[data-toggle-id="${songId}"]`);
     const scaleGroup = scope.querySelector(`[data-spec-scale-group="${songId}"]`);
-    if (!waveformContainer) return;
+    const wrapper = scope.querySelector(`#spectrogram-wrapper-${songId}`);
+    if (!wrapper) return;
 
     if (!playerData.spectrogramVisible) {
-        if (playerData.spectrogramCreating) return;
+        wrapper.style.display = "block";
+        if (!playerData.spectrogramRendered) {
+            buildSpectrogramViewer(playerData, songId);
+        }
 
-        if (!playerData.spectrogramPlugin) {
-            playerData.spectrogramCreating = true;
-
-            const loader = document.createElement("div");
-            loader.className = "spectrogram-loading";
-            loader.innerHTML = '<div class="spinner"></div><span>Generating spectrogram…</span>';
-            waveformContainer.parentNode.insertBefore(loader, waveformContainer.nextSibling);
-
-            try {
-                await ensureRealDecodedAudio(playerData);
-                playerData.spectrogramPlugin = createSpectrogramPlugin(playerData, songId);
-
-                const existingLoader = waveformContainer.parentNode.querySelector(".spectrogram-loading");
-                if (existingLoader) existingLoader.remove();
-                playerData.spectrogramCreating = false;
-            } catch (err) {
-                console.error("Spectrogram creation failed:", err);
-                const existingLoader = waveformContainer.parentNode.querySelector(".spectrogram-loading");
-                if (existingLoader) existingLoader.remove();
-                playerData.spectrogramCreating = false;
-                return;
-            }
-        } else if (playerData.spectrogramPlugin.wrapper) {
-            playerData.spectrogramPlugin.wrapper.style.display = "";
+        const dur = getEffectiveDuration(playerData.song, playerData.ws);
+        if (dur > 0 && (playerData.ws.isPlaying() || playerData.renderedTime > 0)) {
+            playerData.syncPlayhead?.(Math.min(1, playerData.renderedTime / dur), true);
         }
 
         playerData.spectrogramVisible = true;
@@ -504,14 +584,7 @@ export async function toggleSpectrogram(songId) {
             toggleBtn.querySelector(".material-symbols-outlined").textContent = "graphic_eq";
         }
     } else {
-        if (playerData.spectrogramPlugin && playerData.spectrogramPlugin.wrapper) {
-            playerData.spectrogramPlugin.wrapper.style.display = "none";
-        }
-        if (playerData.spectrogramCreating) {
-            playerData.spectrogramCreating = false;
-            const loader = waveformContainer.parentNode.querySelector(".spectrogram-loading");
-            if (loader) loader.remove();
-        }
+        wrapper.style.display = "none";
         playerData.spectrogramVisible = false;
         scaleGroup?.classList.add("hidden");
         if (toggleBtn) {
@@ -522,35 +595,27 @@ export async function toggleSpectrogram(songId) {
     }
 }
 
-export async function setSpectrogramScale(songId, scale) {
+export function setSpectrogramScale(songId, scale) {
     const nextScale = scale === "linear" ? "linear" : "logarithmic";
     const playerData = players.get(songId);
-    if (!playerData || playerData.spectrogramCreating || playerData.spectrogramScale === nextScale) return;
+    if (!playerData || playerData.spectrogramScale === nextScale) return;
 
     const scope = playerData.card || document;
     playerData.spectrogramScale = nextScale;
     updateScaleButtonsUi(scope, songId, nextScale);
 
-    if (!playerData.spectrogramVisible) return;
+    if (!playerData.spectrogramRendered) return;
 
-    playerData.spectrogramCreating = true;
-    try {
-        await ensureRealDecodedAudio(playerData);
-        if (playerData.spectrogramPlugin) {
-            try {
-                playerData.spectrogramPlugin.destroy();
-            } catch {
-                // ignore
-            }
-            playerData.spectrogramPlugin = null;
-        }
-        const spectrogramContainer = scope.querySelector(`#spectrogram-${songId}`);
-        if (spectrogramContainer) spectrogramContainer.innerHTML = "";
-        playerData.spectrogramPlugin = createSpectrogramPlugin(playerData, songId);
-    } catch (err) {
-        console.error("Failed to switch spectrogram scale:", err);
-    } finally {
-        playerData.spectrogramCreating = false;
+    const viewer = playerData.specViewerEl;
+    const img = viewer?.querySelector(".spec-image");
+    const axis = viewer?.querySelector(".spec-axis");
+    const loader = viewer?.querySelector(".spec-loading");
+
+    if (axis) renderAxisTicks(axis, nextScale);
+    if (img) {
+        loader?.classList.remove("hidden");
+        const scaleParam = nextScale === "linear" ? "lin" : "log";
+        img.src = `/api/tracks/${songId}/spectrogram?scale=${scaleParam}`;
     }
 }
 

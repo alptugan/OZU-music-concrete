@@ -4,7 +4,12 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import multer from "multer";
-import { enqueueTrackProcessing, extractGDriveFileId, getRejectedLufsReport } from "../audioPipeline.js";
+import {
+    enqueueTrackProcessing,
+    ensureTrackSpectrogram,
+    extractGDriveFileId,
+    getRejectedLufsReport,
+} from "../audioPipeline.js";
 
 const ALLOWED_AUDIO_EXTS = new Set([".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".webm"]);
 const ALLOWED_IMAGE_MIME = new Map([
@@ -348,6 +353,8 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 storage.deleteObject(existing.original_key).catch(() => {}),
                 storage.deleteObject(existing.stream_key).catch(() => {}),
                 storage.deleteObject(existing.cover_key).catch(() => {}),
+                storage.deleteObject(`spectrograms/${trackId}-log.png`).catch(() => {}),
+                storage.deleteObject(`spectrograms/${trackId}-lin.png`).catch(() => {}),
             ]);
 
             db.deleteTrack(trackId);
@@ -454,6 +461,63 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Cover not found." });
+            }
+            next(err);
+        }
+    });
+
+    router.get("/:id/spectrogram", async (req, res, next) => {
+        try {
+            const trackId = Number(req.params.id);
+            if (!Number.isInteger(trackId) || trackId <= 0) {
+                return res.status(400).json({ error: "Invalid track ID." });
+            }
+
+            const track = db.getTrackById(trackId);
+            if (!track) {
+                return res.status(404).json({ error: "Track not found." });
+            }
+
+            if (!canViewTrack(track, req.user)) {
+                return res.status(403).json({ error: "Spectrogram is not publicly available." });
+            }
+
+            if (!track.original_key && !track.stream_key) {
+                return res.status(404).json({ error: "Audio is not ready yet." });
+            }
+
+            const rawScale = String(req.query.scale || "log").toLowerCase();
+            const scale = rawScale === "lin" || rawScale === "linear" ? "lin" : "log";
+            const key = `spectrograms/${trackId}-${scale}.png`;
+
+            let obj;
+            try {
+                obj = await storage.getStream(key, null);
+            } catch (err) {
+                if (err.statusCode !== 404) throw err;
+                await ensureTrackSpectrogram({ track, scale, storage });
+                obj = await storage.getStream(key, null);
+            }
+
+            res.status(200);
+            res.setHeader("Content-Type", "image/png");
+            if (obj.contentLength != null) {
+                res.setHeader("Content-Length", String(obj.contentLength));
+            }
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            if (track.status === "approved") {
+                res.setHeader("Cache-Control", "public, max-age=86400");
+                res.removeHeader("CDN-Cache-Control");
+                res.removeHeader("Cloudflare-CDN-Cache-Control");
+                res.removeHeader("Pragma");
+                res.removeHeader("Vary");
+            } else {
+                res.setHeader("Cache-Control", "private, no-store");
+            }
+            obj.stream.pipe(res);
+        } catch (err) {
+            if (err.statusCode === 404) {
+                return res.status(404).json({ error: "Spectrogram not available." });
             }
             next(err);
         }

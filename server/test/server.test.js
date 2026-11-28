@@ -208,6 +208,9 @@ test("end-to-end archive workflow: auth, profile, upload, ffmpeg peaks, range st
     const anonStreamPending = await anon.fetch(`/api/tracks/${trackId}/stream`);
     assert.equal(anonStreamPending.status, 403);
 
+    const anonSpecPending = await anon.fetch(`/api/tracks/${trackId}/spectrogram?scale=log`);
+    assert.equal(anonSpecPending.status, 403);
+
     // 8. Owner can range-stream their own pending track
     const ownerRange = await student.fetch(`/api/tracks/${trackId}/stream`, {
         headers: { Range: "bytes=0-1023" },
@@ -275,6 +278,21 @@ test("end-to-end archive workflow: auth, profile, upload, ffmpeg peaks, range st
     });
     assert.equal(anonStreamApproved.status, 206);
     assert.equal(anonStreamApproved.headers.get("content-disposition"), "inline");
+
+    // Precomputed log & linear spectrograms return valid PNGs; missing cache is lazily regenerated
+    for (const sc of ["log", "lin"]) {
+        const specRes = await anon.fetch(`/api/tracks/${trackId}/spectrogram?scale=${sc}`);
+        assert.equal(specRes.status, 200);
+        assert.equal(specRes.headers.get("content-type"), "image/png");
+        const specBuf = Buffer.from(await specRes.arrayBuffer());
+        assert.deepEqual(specBuf.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+    const logSpecFile = path.join(tmpDir, "data", "storage", "spectrograms", `${trackId}-log.png`);
+    await fsp.rm(logSpecFile, { force: true });
+    assert.equal(fs.existsSync(logSpecFile), false);
+    const regenSpecRes = await anon.fetch(`/api/tracks/${trackId}/spectrogram?scale=log`);
+    assert.equal(regenSpecRes.status, 200);
+    assert.equal(fs.existsSync(logSpecFile), true);
 
     // 12. Reject flow on a second track
     const form2 = new FormData();

@@ -240,6 +240,30 @@ export async function measureLoudness(filePath) {
 }
 
 /**
+ * Generate a 1200x256 spectrogram PNG using ffmpeg showspectrumpic.
+ * @param {"log" | "lin"} scale
+ */
+export async function generateSpectrogramPng(inputPath, outputPath, scale = "log") {
+    const isLin = scale === "lin" || scale === "linear";
+    const filter = isLin
+        ? "showspectrumpic=s=1200x256:mode=combined:color=magma:scale=log:fscale=lin:legend=0:start=0:stop=20000:drange=90"
+        : "showspectrumpic=s=1200x256:mode=combined:color=magma:scale=log:fscale=log:legend=0:start=20:stop=20000:drange=90";
+
+    await runCommand("ffmpeg", [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        inputPath,
+        "-lavfi",
+        filter,
+        "-frames:v",
+        "1",
+        outputPath,
+    ]);
+}
+
+/**
  * Transcode input audio to CBR 192 kbps MP3 for instant range-seekable streaming.
  */
 export async function transcodeToStreamMp3(inputPath, outputPath) {
@@ -433,6 +457,16 @@ export async function processTrackAudioNow({
 
         const peaks = await computeWaveformPeaks(streamPath, 400);
 
+        for (const scale of ["log", "lin"]) {
+            try {
+                const specPath = path.join(workDir, `spec-${scale}.png`);
+                await generateSpectrogramPng(inputPath, specPath, scale);
+                await storage.putFile(`spectrograms/${trackId}-${scale}.png`, specPath, "image/png");
+            } catch (specErr) {
+                console.warn(`[audioPipeline] Spectrogram (${scale}) skipped for track ${trackId}: ${specErr.message}`);
+            }
+        }
+
         const track = db.getTrackById(trackId);
         if (!track) return null; // Track was deleted while processing
 
@@ -496,6 +530,45 @@ export function enqueueLoudnessBackfill(params) {
         .catch((err) => {
             console.error(`[audioPipeline] Track ${params.track.id} LUFS backfill error:`, err.message);
         });
+}
+
+const inflightSpectrograms = new Map();
+
+/**
+ * Lazily generate and cache a track's spectrogram PNG in storage (deduplicated per track+scale).
+ */
+export async function ensureTrackSpectrogram({ track, scale = "log", storage }) {
+    const normScale = scale === "lin" || scale === "linear" ? "lin" : "log";
+    const jobKey = `${track.id}:${normScale}`;
+    if (inflightSpectrograms.has(jobKey)) {
+        return inflightSpectrograms.get(jobKey);
+    }
+
+    const promise = (async () => {
+        const sourceKey = track.original_key || track.stream_key;
+        if (!sourceKey) {
+            throw new Error("Audio source is not available for spectrogram generation.");
+        }
+        const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), `ozu-spec-${track.id}-${normScale}-`));
+        try {
+            const ext = path.extname(sourceKey) || ".mp3";
+            const srcPath = path.join(workDir, `source${ext}`);
+            const outPath = path.join(workDir, `spec-${normScale}.png`);
+            const obj = await storage.getStream(sourceKey, null);
+            await pipeline(obj.stream, fs.createWriteStream(srcPath));
+            await generateSpectrogramPng(srcPath, outPath, normScale);
+            const storageKey = `spectrograms/${track.id}-${normScale}.png`;
+            await storage.putFile(storageKey, outPath, "image/png");
+            return storageKey;
+        } finally {
+            await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        }
+    })().finally(() => {
+        inflightSpectrograms.delete(jobKey);
+    });
+
+    inflightSpectrograms.set(jobKey, promise);
+    return promise;
 }
 
 export async function cleanupStaleUnconfirmedTracks({ db, storage }) {
