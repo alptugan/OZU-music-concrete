@@ -55,10 +55,11 @@ function verifyPayload(token, secret) {
     }
 }
 
-export function createSessionToken(userId, secret) {
+export function createSessionToken(user, secret) {
     return signPayload(
         {
-            uid: userId,
+            uid: user.id,
+            email: String(user.email || "").trim().toLowerCase(),
             exp: Date.now() + SESSION_MAX_AGE_SECONDS * 1000,
         },
         secret,
@@ -67,8 +68,13 @@ export function createSessionToken(userId, secret) {
 
 export function verifySessionToken(token, secret) {
     const payload = verifyPayload(token, secret);
-    if (!payload || typeof payload.uid !== "number") return null;
-    return payload.uid;
+    if (!payload || typeof payload.uid !== "number" || typeof payload.email !== "string" || !payload.email) {
+        return null;
+    }
+    return {
+        uid: payload.uid,
+        email: payload.email.trim().toLowerCase(),
+    };
 }
 
 export function createOAuthStateToken(secret) {
@@ -97,8 +103,8 @@ function cookieOptions(config, maxAgeSeconds) {
     };
 }
 
-export function setSessionCookie(res, config, userId) {
-    const token = createSessionToken(userId, config.sessionSecret);
+export function setSessionCookie(res, config, user) {
+    const token = createSessionToken(user, config.sessionSecret);
     res.cookie(SESSION_COOKIE, token, cookieOptions(config, SESSION_MAX_AGE_SECONDS));
 }
 
@@ -203,17 +209,17 @@ export async function exchangeGoogleCode(code, config) {
 }
 
 export function createAuthMiddleware({ config, db }) {
-    function attachUser(req, _res, next) {
+    function attachUser(req, res, next) {
         req.user = null;
         const cookies = parseCookies(req.headers.cookie);
         const token = cookies[SESSION_COOKIE];
         if (token) {
-            const uid = verifySessionToken(token, config.sessionSecret);
-            if (uid) {
-                const user = db.getUserById(uid);
-                if (user) {
-                    req.user = user;
-                }
+            const session = verifySessionToken(token, config.sessionSecret);
+            const user = session ? db.getUserById(session.uid) : null;
+            if (user && user.email.trim().toLowerCase() === session.email) {
+                req.user = user;
+            } else {
+                clearSessionCookie(res, config);
             }
         }
         next();

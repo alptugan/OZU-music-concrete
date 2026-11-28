@@ -24,6 +24,7 @@ export async function apiGet(url) {
     const res = await fetch(url, {
         method: "GET",
         credentials: "same-origin",
+        cache: "no-store",
         headers: { Accept: "application/json" },
     });
     return handleResponse(res);

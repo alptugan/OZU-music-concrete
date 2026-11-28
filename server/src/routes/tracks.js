@@ -320,10 +320,15 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             if (obj.contentRange) {
                 res.setHeader("Content-Range", obj.contentRange);
             }
-            res.setHeader(
-                "Cache-Control",
-                track.status === "approved" ? "public, max-age=86400" : "private, no-store",
-            );
+            if (track.status === "approved") {
+                res.setHeader("Cache-Control", "public, max-age=86400");
+                res.removeHeader("CDN-Cache-Control");
+                res.removeHeader("Cloudflare-CDN-Cache-Control");
+                res.removeHeader("Pragma");
+                res.removeHeader("Vary");
+            } else {
+                res.setHeader("Cache-Control", "private, no-store");
+            }
 
             obj.stream.on("error", (streamErr) => {
                 if (!res.headersSent) next(streamErr);
@@ -367,10 +372,15 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 res.setHeader("Content-Length", String(obj.contentLength));
             }
             res.setHeader("X-Content-Type-Options", "nosniff");
-            res.setHeader(
-                "Cache-Control",
-                track.status === "approved" ? "public, max-age=86400" : "private, no-store",
-            );
+            if (track.status === "approved") {
+                res.setHeader("Cache-Control", "public, max-age=86400");
+                res.removeHeader("CDN-Cache-Control");
+                res.removeHeader("Cloudflare-CDN-Cache-Control");
+                res.removeHeader("Pragma");
+                res.removeHeader("Vary");
+            } else {
+                res.setHeader("Cache-Control", "private, no-store");
+            }
             obj.stream.pipe(res);
         } catch (err) {
             if (err.statusCode === 404) {

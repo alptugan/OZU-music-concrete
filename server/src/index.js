@@ -25,6 +25,15 @@ export async function createApp(configOverrides = {}) {
     app.set("trust proxy", 1);
     app.use(express.json({ limit: "1mb" }));
 
+    app.use("/api", (_req, res, next) => {
+        res.setHeader("Cache-Control", "private, no-store, no-cache, must-revalidate");
+        res.setHeader("CDN-Cache-Control", "no-store");
+        res.setHeader("Cloudflare-CDN-Cache-Control", "no-store");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("Vary", "Cookie");
+        next();
+    });
+
     const { attachUser, requireAuth, requireAdmin } = createAuthMiddleware({ config, db });
     app.use(attachUser);
 

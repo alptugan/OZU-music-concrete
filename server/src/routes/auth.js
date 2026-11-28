@@ -61,7 +61,7 @@ export function createAuthRouter({ config, db }) {
                 isAdmin,
             });
 
-            setSessionCookie(res, config, user.id);
+            setSessionCookie(res, config, user);
             res.redirect("/");
         } catch (err) {
             console.error("[auth] Google OAuth callback error:", err.message);
@@ -97,7 +97,7 @@ export function createAuthRouter({ config, db }) {
                 isAdmin: isAdminEmail || req.body?.role === "admin",
             });
 
-            setSessionCookie(res, config, user.id);
+            setSessionCookie(res, config, user);
             res.json({ user: db.formatUserSelf(user) });
         });
     }

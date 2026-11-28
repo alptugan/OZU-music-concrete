@@ -5,7 +5,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildGoogleAuthUrl, isAllowedOzuAccount } from "../src/auth.js";
+import { buildGoogleAuthUrl, createSessionToken, isAllowedOzuAccount, SESSION_COOKIE } from "../src/auth.js";
 import { createApp } from "../src/index.js";
 
 function createTestWav(filePath) {
@@ -301,4 +301,65 @@ test("Google OAuth URL omits hd param and server-side domain check enforces OZU 
         isAllowedOzuAccount({ email: "student@ozu.edu.tr", hd: "ozu.edu.tr", emailVerified: false }, cfg),
         false,
     );
+});
+
+test("API responses include strict no-store CDN headers and session cookies reject email mismatch", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-sonic-auth-test-"));
+    const sessionSecret = "test-session-secret-0123456789abcdef";
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret,
+        devAuthBypass: true,
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["alp.tugan@ozyegin.edu.tr"]),
+        frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const studentUser = db.ensureImportedUser({
+        email: "student1@ozu.edu.tr",
+        name: "Student One",
+    });
+
+    // 1. /api/auth/me sets strict anti-CDN caching headers
+    const meAnon = await fetch(`${baseUrl}/api/auth/me`);
+    assert.equal(meAnon.status, 200);
+    assert.equal(meAnon.headers.get("cache-control"), "private, no-store, no-cache, must-revalidate");
+    assert.equal(meAnon.headers.get("cloudflare-cdn-cache-control"), "no-store");
+    assert.equal(meAnon.headers.get("vary"), "Cookie");
+
+    // 2. Forged/stale session cookie with matching uid but wrong email must be rejected & cleared
+    const mismatchedToken = createSessionToken(
+        { id: studentUser.id, email: "alp.tugan@ozyegin.edu.tr" },
+        sessionSecret,
+    );
+    const mismatchRes = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { Cookie: `${SESSION_COOKIE}=${mismatchedToken}` },
+    });
+    const mismatchData = await mismatchRes.json();
+    assert.equal(mismatchData.user, null);
+    const setCookies = mismatchRes.headers.getSetCookie?.() || [];
+    assert.ok(setCookies.some((c) => c.startsWith(`${SESSION_COOKIE}=;`) || c.includes("Expires=Thu, 01 Jan 1970")));
+
+    // 3. Matching uid + email succeeds
+    const validToken = createSessionToken(studentUser, sessionSecret);
+    const validRes = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { Cookie: `${SESSION_COOKIE}=${validToken}` },
+    });
+    const validData = await validRes.json();
+    assert.equal(validData.user?.email, "student1@ozu.edu.tr");
 });
