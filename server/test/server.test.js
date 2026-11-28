@@ -5,6 +5,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { buildGoogleAuthUrl, isAllowedOzuAccount } from "../src/auth.js";
 import { createApp } from "../src/index.js";
 
 function createTestWav(filePath) {
@@ -265,4 +266,39 @@ test("end-to-end archive workflow: auth, profile, upload, ffmpeg peaks, range st
     const streamAfterDelete = await anon.fetch(`/api/tracks/${trackId}/stream`);
     assert.equal(streamAfterDelete.status, 404);
     assert.equal(fs.existsSync(path.join(tmpDir, "data", "storage", "stream", `${trackId}.mp3`)), false);
+});
+
+test("Google OAuth URL omits hd param and server-side domain check enforces OZU / admin rules", () => {
+    const cfg = {
+        googleClientId: "test-client-id",
+        baseUrl: "https://codsonic.alptugan.com",
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["alp.tugan@ozyegin.edu.tr"]),
+    };
+
+    const authUrl = new URL(buildGoogleAuthUrl(cfg, "state-123"));
+    assert.equal(authUrl.searchParams.has("hd"), false);
+    assert.equal(authUrl.searchParams.get("prompt"), "select_account");
+    assert.equal(authUrl.searchParams.get("redirect_uri"), "https://codsonic.alptugan.com/api/auth/google/callback");
+
+    assert.equal(
+        isAllowedOzuAccount({ email: "student@ozu.edu.tr", hd: "ozu.edu.tr", emailVerified: true }, cfg),
+        true,
+    );
+    assert.equal(
+        isAllowedOzuAccount({ email: "student@ozu.edu.tr", hd: "ozyegin.edu.tr", emailVerified: true }, cfg),
+        true,
+    );
+    assert.equal(
+        isAllowedOzuAccount({ email: "alp.tugan@ozyegin.edu.tr", hd: "", emailVerified: true }, cfg),
+        true,
+    );
+    assert.equal(
+        isAllowedOzuAccount({ email: "outsider@gmail.com", hd: "gmail.com", emailVerified: true }, cfg),
+        false,
+    );
+    assert.equal(
+        isAllowedOzuAccount({ email: "student@ozu.edu.tr", hd: "ozu.edu.tr", emailVerified: false }, cfg),
+        false,
+    );
 });

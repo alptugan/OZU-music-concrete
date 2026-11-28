@@ -138,11 +138,6 @@ export function buildGoogleAuthUrl(config, state) {
         prompt: "select_account",
         state,
     });
-    if (config.allowedDomains.length === 1) {
-        params.set("hd", config.allowedDomains[0]);
-    } else if (config.allowedDomains.length > 0) {
-        params.set("hd", config.allowedDomains[0]);
-    }
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }
 
