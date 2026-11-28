@@ -206,6 +206,13 @@ export function renderSongCard(song, container, options = {}) {
               <span class="material-symbols-outlined text-lg">equalizer</span>
               <span class="view-label text-[10px] uppercase font-bold tracking-wider">Spectrogram</span>
             </button>
+            <div data-spec-scale-group="${song.id}"
+              class="hidden inline-flex items-center rounded bg-surface-container-highest border border-white/10 p-0.5 text-[10px] font-bold uppercase tracking-wider">
+              <button type="button" data-spec-scale="logarithmic" data-song-id="${song.id}"
+                class="px-2 py-0.5 rounded bg-primary text-black cursor-pointer transition-colors">Log</button>
+              <button type="button" data-spec-scale="linear" data-song-id="${song.id}"
+                class="px-2 py-0.5 rounded text-white/60 hover:text-white cursor-pointer transition-colors">Linear</button>
+            </div>
           `
                   : ""
           }

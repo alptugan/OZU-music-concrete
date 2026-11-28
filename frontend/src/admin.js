@@ -1,6 +1,6 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from "./api.js";
 import { showToast } from "./auth.js";
-import { destroyAllPlayers, formatTime, initPlayer, togglePlay, toggleSpectrogram } from "./player.js";
+import { destroyAllPlayers, formatTime, initPlayer, setSpectrogramScale, togglePlay, toggleSpectrogram } from "./player.js";
 import { escapeHtml, renderSongCard } from "./songRenderer.js";
 
 const STATUS_TABS = [
@@ -631,6 +631,12 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         const toggleBtn = e.target.closest("[data-toggle-id]");
         if (toggleBtn) {
             toggleSpectrogram(Number(toggleBtn.dataset.toggleId));
+            return;
+        }
+
+        const scaleBtn = e.target.closest("[data-spec-scale]");
+        if (scaleBtn) {
+            setSpectrogramScale(Number(scaleBtn.dataset.songId), scaleBtn.dataset.specScale);
             return;
         }
 

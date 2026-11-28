@@ -9,7 +9,7 @@ import { fetchAuthState, initAuthUi, showToast } from "./auth.js";
 import { initUploadModal } from "./upload.js";
 import { initAdminView } from "./admin.js";
 import { fetchPublicTracks, renderSongCard, extractAllTags, renderTagFilters } from "./songRenderer.js";
-import { initPlayer, toggleSpectrogram, togglePlay, destroyAllPlayers, updateAllWaveformColors } from "./player.js";
+import { initPlayer, toggleSpectrogram, setSpectrogramScale, togglePlay, destroyAllPlayers, updateAllWaveformColors } from "./player.js";
 
 let authState = { user: null, authEnabled: false, devAuthEnabled: false, allowedDomains: [] };
 let allSongs = [];
@@ -212,6 +212,11 @@ async function loadMyTracks(uploadModal) {
                 toggleSpectrogram(Number(toggleBtn.dataset.toggleId));
                 return;
             }
+            const scaleBtn = e.target.closest("[data-spec-scale]");
+            if (scaleBtn) {
+                setSpectrogramScale(Number(scaleBtn.dataset.songId), scaleBtn.dataset.specScale);
+                return;
+            }
             const editBtn = e.target.closest("[data-my-edit]");
             if (editBtn) {
                 const id = Number(editBtn.dataset.myEdit);
@@ -411,6 +416,12 @@ async function init() {
         const toggleBtn = e.target.closest("[data-toggle-id]");
         if (toggleBtn) {
             toggleSpectrogram(parseInt(toggleBtn.dataset.toggleId, 10));
+            return;
+        }
+
+        const scaleBtn = e.target.closest("[data-spec-scale]");
+        if (scaleBtn) {
+            setSpectrogramScale(Number(scaleBtn.dataset.songId), scaleBtn.dataset.specScale);
         }
     });
 

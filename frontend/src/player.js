@@ -303,7 +303,7 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
         cursorWidth: 0,
         dragToSeek: true,
         normalize: true,
-        sampleRate: 12000,
+        sampleRate: 44100,
         media: mediaEl,
         plugins: [
             Hover.create({
@@ -378,6 +378,7 @@ export function initPlayer(song, waveformSelector) {
         spectrogramPlugin: null,
         spectrogramVisible: false,
         spectrogramCreating: false,
+        spectrogramScale: "logarithmic",
         hasRealDecodedAudio: !hasPrecomputedPeaks,
         smoothRafId: null,
         renderedTime: 0,
@@ -406,7 +407,7 @@ async function ensureRealDecodedAudio(playerData) {
     }
     const arrayBuffer = await res.arrayBuffer();
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const audioCtx = new AudioCtx({ sampleRate: 12000 });
+    const audioCtx = new AudioCtx({ sampleRate: 44100 });
     try {
         const decodedBuffer = await audioCtx.decodeAudioData(arrayBuffer);
         playerData.ws.decodedData = decodedBuffer;
@@ -414,6 +415,41 @@ async function ensureRealDecodedAudio(playerData) {
     } finally {
         await audioCtx.close().catch(() => {});
     }
+}
+
+function createSpectrogramPlugin(playerData, songId) {
+    const scope = playerData.card || document;
+    const spectrogramContainer = scope.querySelector(`#spectrogram-${songId}`);
+    const scale = playerData.spectrogramScale === "linear" ? "linear" : "logarithmic";
+    const plugin = playerData.ws.registerPlugin(
+        Spectrogram.create({
+            container: spectrogramContainer || undefined,
+            labels: true,
+            height: 256,
+            splitChannels: false,
+            scale,
+            frequencyMin: scale === "logarithmic" ? 20 : 0,
+            frequencyMax: 20000,
+            fftSamples: 1024,
+            labelsColor: "#a0a0a0",
+            labelsBackground: "#0a0a0abb",
+            sampleRate: 44100,
+        }),
+    );
+    if (plugin.wrapper) {
+        plugin.wrapper.style.display = "";
+    }
+    return plugin;
+}
+
+function updateScaleButtonsUi(scope, songId, scale) {
+    scope.querySelectorAll(`[data-spec-scale-group="${songId}"] [data-spec-scale]`).forEach((btn) => {
+        const active = btn.dataset.specScale === scale;
+        btn.classList.toggle("bg-primary", active);
+        btn.classList.toggle("text-black", active);
+        btn.classList.toggle("text-white/60", !active);
+        btn.classList.toggle("hover:text-white", !active);
+    });
 }
 
 /**
@@ -424,9 +460,10 @@ export async function toggleSpectrogram(songId) {
     const playerData = players.get(songId);
     if (!playerData) return;
 
-    const { ws, card, container: waveformContainer } = playerData;
+    const { card, container: waveformContainer } = playerData;
     const scope = card || document;
     const toggleBtn = scope.querySelector(`[data-toggle-id="${songId}"]`);
+    const scaleGroup = scope.querySelector(`[data-spec-scale-group="${songId}"]`);
     if (!waveformContainer) return;
 
     if (!playerData.spectrogramVisible) {
@@ -442,30 +479,11 @@ export async function toggleSpectrogram(songId) {
 
             try {
                 await ensureRealDecodedAudio(playerData);
-                const spectrogramContainer = scope.querySelector(`#spectrogram-${songId}`);
-                playerData.spectrogramPlugin = ws.registerPlugin(
-                    Spectrogram.create({
-                        container: spectrogramContainer || undefined,
-                        labels: true,
-                        height: 200,
-                        splitChannels: false,
-                        scale: "linear",
-                        frequencyMax: 6000,
-                        frequencyMin: 0,
-                        fftSamples: 512,
-                        labelsColor: "#a0a0a0",
-                        labelsBackground: "#0a0a0abb",
-                        sampleRate: 44100,
-                    }),
-                );
+                playerData.spectrogramPlugin = createSpectrogramPlugin(playerData, songId);
 
                 const existingLoader = waveformContainer.parentNode.querySelector(".spectrogram-loading");
                 if (existingLoader) existingLoader.remove();
                 playerData.spectrogramCreating = false;
-
-                if (playerData.spectrogramPlugin.wrapper) {
-                    playerData.spectrogramPlugin.wrapper.style.display = "";
-                }
             } catch (err) {
                 console.error("Spectrogram creation failed:", err);
                 const existingLoader = waveformContainer.parentNode.querySelector(".spectrogram-loading");
@@ -478,6 +496,8 @@ export async function toggleSpectrogram(songId) {
         }
 
         playerData.spectrogramVisible = true;
+        scaleGroup?.classList.remove("hidden");
+        updateScaleButtonsUi(scope, songId, playerData.spectrogramScale);
         if (toggleBtn) {
             toggleBtn.classList.add("active");
             toggleBtn.querySelector(".view-label").textContent = "Hide";
@@ -493,11 +513,44 @@ export async function toggleSpectrogram(songId) {
             if (loader) loader.remove();
         }
         playerData.spectrogramVisible = false;
+        scaleGroup?.classList.add("hidden");
         if (toggleBtn) {
             toggleBtn.classList.remove("active");
             toggleBtn.querySelector(".view-label").textContent = "Spectrogram";
             toggleBtn.querySelector(".material-symbols-outlined").textContent = "equalizer";
         }
+    }
+}
+
+export async function setSpectrogramScale(songId, scale) {
+    const nextScale = scale === "linear" ? "linear" : "logarithmic";
+    const playerData = players.get(songId);
+    if (!playerData || playerData.spectrogramCreating || playerData.spectrogramScale === nextScale) return;
+
+    const scope = playerData.card || document;
+    playerData.spectrogramScale = nextScale;
+    updateScaleButtonsUi(scope, songId, nextScale);
+
+    if (!playerData.spectrogramVisible) return;
+
+    playerData.spectrogramCreating = true;
+    try {
+        await ensureRealDecodedAudio(playerData);
+        if (playerData.spectrogramPlugin) {
+            try {
+                playerData.spectrogramPlugin.destroy();
+            } catch {
+                // ignore
+            }
+            playerData.spectrogramPlugin = null;
+        }
+        const spectrogramContainer = scope.querySelector(`#spectrogram-${songId}`);
+        if (spectrogramContainer) spectrogramContainer.innerHTML = "";
+        playerData.spectrogramPlugin = createSpectrogramPlugin(playerData, songId);
+    } catch (err) {
+        console.error("Failed to switch spectrogram scale:", err);
+    } finally {
+        playerData.spectrogramCreating = false;
     }
 }
 
