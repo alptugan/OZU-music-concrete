@@ -658,3 +658,55 @@ test("LUFS gating (< -18 reject, -18..-14 confirm/cancel), admin tags CRUD, admi
         assert.equal(/\p{Extended_Pictographic}/u.test(text), false, `Emoji found in ${file}`);
     }
 });
+
+test("static asset fallback returns 404 no-store for missing assets and no-store for HTML", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-static-test-"));
+    const distDir = path.join(tmpDir, "dist");
+    await fsp.mkdir(path.join(distDir, "assets"), { recursive: true });
+    await fsp.writeFile(path.join(distDir, "index.html"), "<!doctype html><html><body>OK</body></html>");
+    await fsp.writeFile(path.join(distDir, "assets", "style-test.css"), "body { color: #fff; }");
+
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret: "test-session-secret-0123456789abcdef",
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["instructor@ozyegin.edu.tr"]),
+        frontendDistDir: distDir,
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const htmlRes = await fetch(`${baseUrl}/`);
+    assert.equal(htmlRes.status, 200);
+    assert.match(htmlRes.headers.get("content-type") || "", /text\/html/i);
+    assert.match(htmlRes.headers.get("cache-control") || "", /no-store/);
+    assert.equal(htmlRes.headers.get("cloudflare-cdn-cache-control"), "no-store");
+
+    const cssRes = await fetch(`${baseUrl}/assets/style-test.css`);
+    assert.equal(cssRes.status, 200);
+    assert.match(cssRes.headers.get("content-type") || "", /text\/css/i);
+    assert.match(cssRes.headers.get("cache-control") || "", /immutable/);
+
+    const missingCssRes = await fetch(`${baseUrl}/assets/style-missing.css`);
+    assert.equal(missingCssRes.status, 404);
+    assert.doesNotMatch(missingCssRes.headers.get("content-type") || "", /text\/html/i);
+    assert.match(missingCssRes.headers.get("cache-control") || "", /no-store/);
+    assert.equal(missingCssRes.headers.get("cloudflare-cdn-cache-control"), "no-store");
+
+    const missingLogoRes = await fetch(`${baseUrl}/missing-logo.png`);
+    assert.equal(missingLogoRes.status, 404);
+    assert.doesNotMatch(missingLogoRes.headers.get("content-type") || "", /text\/html/i);
+});

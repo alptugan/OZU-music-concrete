@@ -59,15 +59,48 @@ export async function createApp(configOverrides = {}) {
 
     // Serve built frontend in production (or when frontend/dist exists)
     if (fs.existsSync(config.frontendDistDir)) {
-        app.use(express.static(config.frontendDistDir));
+        const setNoStoreHtmlHeaders = (res) => {
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            res.setHeader("CDN-Cache-Control", "no-store");
+            res.setHeader("Cloudflare-CDN-Cache-Control", "no-store");
+        };
+
+        app.use(
+            "/assets",
+            express.static(path.join(config.frontendDistDir, "assets"), {
+                immutable: true,
+                maxAge: "1y",
+            }),
+            (_req, res) => {
+                setNoStoreHtmlHeaders(res);
+                res.status(404).type("text/plain").send("Asset not found");
+            },
+        );
+
+        app.use(
+            express.static(config.frontendDistDir, {
+                setHeaders(res, filePath) {
+                    if (filePath.endsWith(".html")) {
+                        setNoStoreHtmlHeaders(res);
+                    }
+                },
+            }),
+        );
+
         app.get("/about", (_req, res) => {
             const aboutPath = path.join(config.frontendDistDir, "about.html");
+            setNoStoreHtmlHeaders(res);
             if (fs.existsSync(aboutPath)) return res.sendFile(aboutPath);
             res.status(404).send("Not found");
         });
+
         app.get("*", (req, res, next) => {
-            if (req.path.startsWith("/api/")) return next();
+            if (req.path.startsWith("/api/") || req.path.startsWith("/assets/") || /\.[a-z0-9]{1,8}$/i.test(req.path)) {
+                setNoStoreHtmlHeaders(res);
+                return res.status(404).type("text/plain").send("Not found");
+            }
             const indexPath = path.join(config.frontendDistDir, "index.html");
+            setNoStoreHtmlHeaders(res);
             if (fs.existsSync(indexPath)) return res.sendFile(indexPath);
             next();
         });
