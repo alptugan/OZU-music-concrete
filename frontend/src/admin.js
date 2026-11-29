@@ -223,12 +223,18 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                             const stateHtml = item.alreadyImported
                                 ? `<span class="text-white/45 font-bold uppercase text-[10px]">Already Imported</span>`
                                 : `<span class="text-emerald-300 font-bold uppercase text-[10px]">Ready</span>`;
+                            const studentCell = item.alreadyImported
+                                ? `<span class="text-white/70">${escapeHtml(item.artistName)}</span>`
+                                : `<input type="text" data-import-artist="${escapeHtml(item.fileId)}" value="${escapeHtml(item.artistName)}" maxlength="80" class="archive-input w-full min-w-[140px] rounded px-2 py-1 text-xs text-white" aria-label="Student name" />`;
+                            const titleCell = item.alreadyImported
+                                ? `<div>${escapeHtml(item.title)}</div>`
+                                : `<input type="text" data-import-title="${escapeHtml(item.fileId)}" value="${escapeHtml(item.title)}" maxlength="120" class="archive-input w-full min-w-[160px] rounded px-2 py-1 text-xs text-white" aria-label="Track title" />`;
                             return `
                                 <tr>
-                                    <td class="py-2 px-3 text-white font-medium">${escapeHtml(item.artistName)}</td>
+                                    <td class="py-2 px-3 text-white font-medium">${studentCell}</td>
                                     <td class="py-2 px-3 text-white/85">
-                                        <div>${escapeHtml(item.title)}</div>
-                                        <div class="text-[10px] text-white/40 truncate max-w-[220px]" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
+                                        ${titleCell}
+                                        <div class="text-[10px] text-white/40 mt-0.5 truncate max-w-[220px]" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
                                     </td>
                                     <td class="py-2 px-3 font-mono text-white/70 whitespace-nowrap">${escapeHtml(item.dateDisplay || String(item.year || ""))}</td>
                                     <td class="py-2 px-3">${tagsHtml || '<span class="text-white/30">—</span>'}</td>
@@ -260,9 +266,25 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     importConfirmBtn?.addEventListener("click", async () => {
         if (!lastScannedPayload) return;
+        const overrides = {};
+        if (importRowsEl) {
+            importRowsEl.querySelectorAll("[data-import-artist]").forEach((input) => {
+                const fid = input.dataset.importArtist;
+                if (!fid) return;
+                overrides[fid] = overrides[fid] || {};
+                overrides[fid].artistName = input.value.trim();
+            });
+            importRowsEl.querySelectorAll("[data-import-title]").forEach((input) => {
+                const fid = input.dataset.importTitle;
+                if (!fid) return;
+                overrides[fid] = overrides[fid] || {};
+                overrides[fid].title = input.value.trim();
+            });
+        }
         const payload = {
             ...lastScannedPayload,
             targetStatus: importStatusSelect?.value === "approved" ? "approved" : "pending",
+            overrides,
         };
         lastScannedPayload = payload;
         importConfirmBtn.disabled = true;

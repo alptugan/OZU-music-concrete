@@ -7,6 +7,7 @@ import { createSessionToken, SESSION_COOKIE } from "../src/auth.js";
 import { createDb } from "../src/db.js";
 import {
     cleanTrackTitle,
+    extractArtistFromFilename,
     extractCourseCodes,
     extractGDriveFolderId,
     isHiddenOrSystemEntry,
@@ -168,6 +169,53 @@ test("scanGDriveFolder traverses nested student folders, discards hidden files, 
             }),
         /not publicly accessible/i,
     );
+});
+
+test("extractArtistFromFilename & flat-folder scanGDriveFolder extract all student names accurately", async () => {
+    const cases = [
+        ["asliyaren-cod323_1.mp3", "Asliyaren"],
+        ["Asmaa.Hussein.Assignment3.wav", "Asmaa Hussein"],
+        ["Assignment3_ElvanTuranli.wav", "Elvan Turanli"],
+        ["Assignment3_ZeynepGeniş.wav", "Zeynep Geniş"],
+        ["Boran Ekin Doğan - COD 323 - Assignment 3.mp3", "Boran Ekin Doğan"],
+        ["can berk aksay week3.wav", "Can Berk Aksay"],
+        ["Cansu Akverdi_Sound Design_01.wav", "Cansu Akverdi"],
+        ["Doğa Arslan Ghosts Singing.mp3", "Doğa Arslan"],
+        ["Emre.Tunali.mp3", "Emre Tunali"],
+        ["Onur Alp Solak-Assignment 3.mp3", "Onur Alp Solak"],
+        ["SaraHouraniah_SoundDesign_ASSIGNMENT3.wav", "Sara Houraniah"],
+        ["SelcukKeremFandakli.COD323.Assignment3.mp3", "Selcuk Kerem Fandakli"],
+        ["selin_guclu.mp3", "Selin Guclu"],
+        ["senanur_sisman_assg3.mp3", "Senanur Sisman"],
+        ["yaz_yilmaz.wav", "Yaz Yilmaz"],
+    ];
+
+    for (const [filename, expectedArtist] of cases) {
+        assert.equal(extractArtistFromFilename(filename), expectedArtist, `Mismatch for ${filename}`);
+    }
+
+    assert.equal(
+        cleanTrackTitle("Doğa Arslan Ghosts Singing.mp3", {
+            artistName: "Doğa Arslan",
+            rootFolderTitle: "COD 323 A Sound Design Assignment 3",
+        }),
+        "Ghosts Singing",
+    );
+
+    const flatHtml = `
+        <title>COD 323 A Sound Design Assignment 3</title>
+        <div id="entry-flat1"><a href="https://drive.google.com/file/d/flat1/view"></a><div class="flip-entry-title">Assignment3_ZeynepGeniş.wav</div><div class="flip-entry-last-modified"><div>5/1/22</div></div></div>
+        <div id="entry-flat2"><a href="https://drive.google.com/file/d/flat2/view"></a><div class="flip-entry-title">Doğa Arslan Ghosts Singing.mp3</div><div class="flip-entry-last-modified"><div>5/1/22</div></div></div>
+    `;
+
+    const flatScan = await scanGDriveFolder("flatFolder12345", {
+        fetchImpl: async () => ({ ok: true, status: 200, text: async () => flatHtml }),
+    });
+    assert.equal(flatScan.items.length, 2);
+    assert.equal(flatScan.items[0].artistName, "Zeynep Geniş");
+    assert.equal(flatScan.items[0].title, "Assignment3");
+    assert.equal(flatScan.items[1].artistName, "Doğa Arslan");
+    assert.equal(flatScan.items[1].title, "Ghosts Singing");
 });
 
 test("db preserves historical createdAt and deduplicates by Drive file ID", async () => {

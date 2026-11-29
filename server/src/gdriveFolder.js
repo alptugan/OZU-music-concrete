@@ -16,8 +16,11 @@ export const AUDIO_EXTENSIONS = new Set([
 
 const COURSE_CODE_REGEX = /(?:^|[^a-z0-9])(COD|VA|CS|ARCH|IND|DES|COM)[\s._-]?(\d{3})(?:[^a-z0-9]|$)/gi;
 const COURSE_TOKEN_PAIR_REGEX = /^(COD|VA|CS|ARCH|IND|DES|COM)(\d{3})$/i;
+const COURSE_DEPT_SET = new Set(["cod", "va", "cs", "arch", "ind", "des", "com"]);
 const ACRONYM_TOKENS = new Set(["COD", "VA", "CS", "ARCH", "IND", "DES", "COM", "CW", "CW1", "CW2", "HW", "MP3", "WAV"]);
 const ORDINAL_TOKEN_REGEX = /^(\d+)(ST|ND|RD|TH)$/i;
+const METADATA_WORD_REGEX =
+    /^(?:assignment|assingment|assigment|assign|assgn|assg|asgn|asg|hw|cw|week|wk|w|project|proj|task|exercise|ex|lab|part|pt|ver|v|take|draft|final|mix|master|edit|rev|sound|sounddesign|design|audio|track|composition|reapercomposition|reaper|soundscape|concrete|musique|music|pure|tone|puretone|recording|field|environmental|texture|fundamentals|with|without|noises|noise)\d*$/;
 const SHORT_MONTHS = {
     jan: 1,
     feb: 2,
@@ -61,6 +64,152 @@ function foldTurkishAndDiacritics(input) {
 
 function foldSearch(input) {
     return foldTurkishAndDiacritics(input).toLowerCase();
+}
+
+function splitCamelCase(str) {
+    return String(str || "")
+        .normalize("NFC")
+        .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+        .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2");
+}
+
+function isMetadataToken(tokens, idx) {
+    const folded = foldSearch(tokens[idx]);
+    if (!folded) return true;
+    if (/^(?:cod|va|cs|arch|ind|des|com)\d{3}$/.test(folded)) return true;
+    if (COURSE_DEPT_SET.has(folded) && idx + 1 < tokens.length && /^\d{3}$/.test(tokens[idx + 1])) {
+        return true;
+    }
+    if (/^\d{3}$/.test(folded) && idx > 0 && COURSE_DEPT_SET.has(foldSearch(tokens[idx - 1]))) {
+        return true;
+    }
+    if (/^s\d{5,7}$/.test(folded)) return true;
+    if (/^\d+(?:st|nd|rd|th)?$/.test(folded)) return true;
+    return METADATA_WORD_REGEX.test(folded);
+}
+
+function tokenizeSegment(rawSegment) {
+    return splitCamelCase(rawSegment)
+        .replace(/[_\-.()]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .split(" ")
+        .filter(Boolean);
+}
+
+function formatPersonWord(word) {
+    const clean = String(word || "").trim();
+    if (!clean) return "";
+    const hasUpper = /\p{Lu}/u.test(clean);
+    const hasLower = /\p{Ll}/u.test(clean);
+    if (hasUpper && hasLower) {
+        return clean;
+    }
+    return clean.charAt(0).toLocaleUpperCase("tr-TR") + clean.slice(1).toLocaleLowerCase("tr-TR");
+}
+
+function formatPersonName(raw) {
+    return String(raw || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(formatPersonWord)
+        .join(" ");
+}
+
+/**
+ * Extract a probable student name from a flat-folder audio filename.
+ * Returns "" if no reliable name tokens exist.
+ */
+export function extractArtistFromFilename(filename, { rootFolderTitle: _rootFolderTitle = "" } = {}) {
+    const rawStr = String(filename || "").normalize("NFC").trim();
+    const ext = path.extname(rawStr);
+    const rawBase = ext ? rawStr.slice(0, -ext.length).trim() : rawStr;
+    if (!rawBase) return "";
+
+    const hasDelimiters = /[-_.]/.test(rawBase);
+
+    if (hasDelimiters) {
+        const rawSegments = rawBase
+            .split(/\s*[-_.]+\s*/)
+            .map((s) => s.replace(/[()]+/g, " ").replace(/\s+/g, " ").trim())
+            .filter(Boolean);
+
+        const classified = rawSegments.map((seg) => {
+            const tokens = tokenizeSegment(seg);
+            return {
+                raw: seg,
+                tokens,
+                isMeta: tokens.length === 0 || tokens.every((_, idx) => isMetadataToken(tokens, idx)),
+            };
+        });
+
+        for (let i = 0; i < classified.length; i++) {
+            const item = classified[i];
+            if (item.isMeta) continue;
+
+            // Trim leading/trailing metadata tokens from a multi-word segment
+            const trimmedTokens = [...item.tokens];
+            while (trimmedTokens.length > 0 && isMetadataToken(trimmedTokens, 0)) {
+                trimmedTokens.shift();
+            }
+            while (trimmedTokens.length > 0 && isMetadataToken(trimmedTokens, trimmedTokens.length - 1)) {
+                trimmedTokens.pop();
+            }
+
+            if (trimmedTokens.length >= 2) {
+                const candidate = trimmedTokens.length > 4 ? trimmedTokens.slice(0, 2) : trimmedTokens;
+                return formatPersonName(candidate.join(" "));
+            }
+
+            if (trimmedTokens.length === 1) {
+                const group = [trimmedTokens[0]];
+                let j = i + 1;
+                while (j < classified.length && !classified[j].isMeta && group.length < 3) {
+                    const nextTokens = classified[j].tokens.filter((t, idx) => !isMetadataToken(classified[j].tokens, idx));
+                    if (nextTokens.length === 1) {
+                        group.push(nextTokens[0]);
+                        j++;
+                    } else {
+                        break;
+                    }
+                }
+                return formatPersonName(group.join(" "));
+            }
+        }
+
+        return "";
+    }
+
+    const tokens = tokenizeSegment(rawBase);
+    if (tokens.length === 0) return "";
+
+    const metaFlags = tokens.map((_, idx) => isMetadataToken(tokens, idx));
+    const hasAnyMeta = metaFlags.some(Boolean);
+
+    if (!hasAnyMeta) {
+        const takeCount = tokens.length >= 4 ? 2 : tokens.length;
+        return formatPersonName(tokens.slice(0, takeCount).join(" "));
+    }
+
+    let bestSpan = [];
+    let currentSpan = [];
+    for (let i = 0; i < tokens.length; i++) {
+        if (!metaFlags[i]) {
+            currentSpan.push(tokens[i]);
+        } else {
+            if (currentSpan.length > bestSpan.length) {
+                bestSpan = currentSpan;
+            }
+            currentSpan = [];
+        }
+    }
+    if (currentSpan.length > bestSpan.length) {
+        bestSpan = currentSpan;
+    }
+
+    if (bestSpan.length === 0) return "";
+    return formatPersonName(bestSpan.slice(0, 4).join(" "));
 }
 
 /**
@@ -265,7 +414,7 @@ export function cleanTrackTitle(filename, { artistName = "", rootFolderTitle = "
     const ext = path.extname(rawStr);
     const rawBase = ext ? rawStr.slice(0, -ext.length) : rawStr;
 
-    let working = rawBase
+    let working = splitCamelCase(rawBase)
         .replace(/[_\-.()]+/g, " ")
         .replace(/\bS\d{5,7}\b/gi, " ")
         .replace(/\s+/g, " ")
@@ -289,6 +438,21 @@ export function cleanTrackTitle(filename, { artistName = "", rootFolderTitle = "
     const filteredTokens = [];
 
     for (let i = 0; i < tokens.length; i++) {
+        // Strip consecutive full artist word sequences (handles 2-letter name parts too)
+        if (artistWords.length >= 2 && i + artistWords.length <= tokens.length) {
+            let fullMatch = true;
+            for (let k = 0; k < artistWords.length; k++) {
+                if (foldSearch(tokens[i + k]) !== artistWords[k]) {
+                    fullMatch = false;
+                    break;
+                }
+            }
+            if (fullMatch) {
+                i += artistWords.length - 1;
+                continue;
+            }
+        }
+
         const folded = foldSearch(tokens[i]);
         if (!folded) continue;
         if (concatTargets.has(folded) || wordTargets.has(folded)) {
@@ -495,7 +659,7 @@ export async function scanGDriveFolder(
 
             const parsedDate = parseDriveDate(entry.lastModified, now) || parseDriveDate(parentDateStr, now);
             const filename = entry.name.normalize("NFC");
-            const artist = studentName || "Unknown Artist";
+            const artist = studentName || extractArtistFromFilename(filename, { rootFolderTitle: rootTitle }) || "Unknown Artist";
             const fileCourseCodes = extractCourseCodes(filename);
             const mergedCourseCodes = [...fileCourseCodes, ...rootCourseCodes];
 

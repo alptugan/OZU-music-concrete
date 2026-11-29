@@ -323,6 +323,8 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
             const tags = normalizeImportTags(req.body?.tags);
             const autoCourseTags = req.body?.autoCourseTags !== false;
             const targetStatus = req.body?.targetStatus === "approved" ? "approved" : "pending";
+            const rawOverrides =
+                req.body?.overrides && typeof req.body.overrides === "object" ? req.body.overrides : {};
 
             const scan = await scanGDriveFolder(folderUrl, {
                 defaultTags: tags,
@@ -338,14 +340,24 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
                     continue;
                 }
 
-                const email = `${slugifyArtist(item.artistName)}@imported.ozu.local`;
-                const user = db.ensureImportedUser({ email, name: item.artistName });
+                const override = rawOverrides[item.fileId];
+                const artistName =
+                    typeof override?.artistName === "string" && override.artistName.trim()
+                        ? override.artistName.trim().slice(0, 80)
+                        : item.artistName;
+                const title =
+                    typeof override?.title === "string" && override.title.trim()
+                        ? override.title.trim().slice(0, 120)
+                        : item.title;
+
+                const email = `${slugifyArtist(artistName)}@imported.ozu.local`;
+                const user = db.ensureImportedUser({ email, name: artistName });
                 db.ensureTagsExist(item.tags);
 
                 const track = db.createTrack({
                     userId: user.id,
-                    artistName: item.artistName,
-                    title: item.title,
+                    artistName,
+                    title,
                     description: "",
                     year: item.year,
                     tags: item.tags,
