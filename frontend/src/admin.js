@@ -1,6 +1,7 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from "./api.js";
 import { showToast } from "./auth.js";
 import { destroyAllPlayers, formatTime, initPlayer, setSpectrogramScale, togglePlay, toggleSpectrogram } from "./player.js";
+import { generatePseudoTitle } from "./pseudoTitle.js";
 import { escapeHtml, renderSongCard } from "./songRenderer.js";
 
 const STATUS_TABS = [
@@ -89,6 +90,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     let rejectingTrackId = null;
     let editingUserId = null;
     let lastScannedPayload = null;
+    let lastPreviewItems = [];
     let processingPollTimer = null;
     const expandedUsers = new Set();
     const userTracksCache = new Map();
@@ -137,6 +139,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     function resetImportModal() {
         lastScannedPayload = null;
+        lastPreviewItems = [];
         importScanForm?.reset();
         if (importAutoCourseInput) importAutoCourseInput.checked = true;
         if (importStatusSelect) importStatusSelect.value = "pending";
@@ -153,6 +156,49 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     importFolderBtn?.addEventListener("click", () => {
         resetImportModal();
         importDialog?.showModal();
+    });
+
+    function collectPreviewTitleSet() {
+        const used = new Set();
+        importRowsEl?.querySelectorAll("[data-import-title]").forEach((input) => {
+            const val = input.value.trim().toLowerCase();
+            if (val) used.add(val);
+        });
+        return used;
+    }
+
+    importSummaryEl?.addEventListener("click", (e) => {
+        const bulkBtn = e.target.closest("#admin-import-pseudo-all-btn");
+        if (!bulkBtn || !importRowsEl) return;
+
+        const titleInputs = Array.from(importRowsEl.querySelectorAll("[data-import-title]"));
+        if (titleInputs.length === 0) return;
+
+        const used = new Set();
+        const itemsById = new Map(lastPreviewItems.map((item) => [item.fileId, item]));
+        titleInputs.forEach((input) => {
+            const fid = input.dataset.importTitle;
+            const item = itemsById.get(fid);
+            const next = generatePseudoTitle({ tags: item?.tags || [], exclude: used });
+            used.add(next.toLowerCase());
+            input.value = next;
+        });
+        showToast(`Generated pseudo titles for ${titleInputs.length} track(s).`, "info");
+    });
+
+    importRowsEl?.addEventListener("click", (e) => {
+        const rowBtn = e.target.closest("[data-import-pseudo-row]");
+        if (!rowBtn || !importRowsEl) return;
+        const fid = rowBtn.dataset.importPseudoRow;
+        const input = Array.from(importRowsEl.querySelectorAll("[data-import-title]")).find(
+            (el) => el.dataset.importTitle === fid,
+        );
+        if (!input) return;
+
+        const item = lastPreviewItems.find((x) => x.fileId === fid);
+        const used = collectPreviewTitleSet();
+        input.value = generatePseudoTitle({ tags: item?.tags || [], exclude: used });
+        input.focus();
     });
 
     importScanForm?.addEventListener("submit", async (e) => {
@@ -184,19 +230,28 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                 autoCourseTags,
             });
 
+            lastPreviewItems = Array.isArray(data.items) ? data.items : [];
             importPreviewEl?.classList.remove("hidden");
 
             if (importSummaryEl) {
+                const bulkBtnHtml =
+                    data.readyCount > 0
+                        ? `<button id="admin-import-pseudo-all-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/5 hover:bg-primary/15 border border-primary/25 text-[10px] font-bold uppercase tracking-wider text-primary cursor-pointer">
+                               <span class="material-symbols-outlined text-xs">auto_fix_high</span>
+                               <span>Generate Pseudo Titles</span>
+                           </button>`
+                        : "";
                 importSummaryEl.innerHTML = `
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <span class="font-bold text-white">${escapeHtml(data.folderTitle)}</span>
                             <span class="text-white/50 ml-2">(${data.items.length} audio file(s))</span>
                         </div>
-                        <div class="flex flex-wrap gap-3 text-[11px]">
+                        <div class="flex flex-wrap items-center gap-3 text-[11px]">
                             <span class="text-primary font-bold">${data.readyCount} Ready</span>
                             <span class="text-white/55">${data.alreadyImportedCount} Already Imported</span>
                             <span class="text-white/55">${data.skippedCount} Hidden/Non-Audio Skipped</span>
+                            ${bulkBtnHtml}
                         </div>
                     </div>
                 `;
@@ -228,7 +283,13 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                                 : `<input type="text" data-import-artist="${escapeHtml(item.fileId)}" value="${escapeHtml(item.artistName)}" maxlength="80" class="archive-input w-full min-w-[140px] rounded px-2 py-1 text-xs text-white" aria-label="Student name" />`;
                             const titleCell = item.alreadyImported
                                 ? `<div>${escapeHtml(item.title)}</div>`
-                                : `<input type="text" data-import-title="${escapeHtml(item.fileId)}" value="${escapeHtml(item.title)}" maxlength="120" class="archive-input w-full min-w-[160px] rounded px-2 py-1 text-xs text-white" aria-label="Track title" />`;
+                                : `<div class="flex items-center gap-1">
+                                       <input type="text" data-import-title="${escapeHtml(item.fileId)}" value="${escapeHtml(item.title)}" maxlength="120" class="archive-input w-full min-w-[160px] rounded px-2 py-1 text-xs text-white" aria-label="Track title" />
+                                       <button type="button" data-import-pseudo-row="${escapeHtml(item.fileId)}" title="Generate pseudo title" aria-label="Generate pseudo title"
+                                           class="p-1 rounded bg-white/5 hover:bg-primary/15 border border-white/10 text-primary cursor-pointer flex-shrink-0">
+                                           <span class="material-symbols-outlined text-sm leading-none">auto_fix_high</span>
+                                       </button>
+                                   </div>`;
                             return `
                                 <tr>
                                     <td class="py-2 px-3 text-white font-medium">${studentCell}</td>
@@ -499,6 +560,11 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                     ${rejectBtn}
                     ${retryBtn}
                     <button type="button" data-admin-edit="${track.id}" class="px-3 py-1.5 rounded bg-white/5 text-white/80 border border-white/10 hover:bg-white/10 text-xs font-bold uppercase tracking-wider cursor-pointer">Edit</button>
+                    <button type="button" data-admin-pseudo-title="${track.id}" title="Generate and apply a pseudo title"
+                        class="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-white/5 text-primary border border-primary/25 hover:bg-primary/15 text-xs font-bold uppercase tracking-wider cursor-pointer">
+                        <span class="material-symbols-outlined text-sm">auto_fix_high</span>
+                        <span>Pseudo Title</span>
+                    </button>
                     ${originalLink}
                     <button type="button" data-admin-delete="${track.id}" class="px-3 py-1.5 rounded bg-red-500/15 text-red-300 border border-red-500/25 hover:bg-red-500/25 text-xs font-bold uppercase tracking-wider cursor-pointer">Delete</button>
                 `;
@@ -909,6 +975,38 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             const id = Number(editBtn.dataset.adminEdit);
             const track = currentTracks.find((t) => t.id === id);
             if (track) onEditTrack?.(track);
+            return;
+        }
+
+        const pseudoBtn = e.target.closest("[data-admin-pseudo-title]");
+        if (pseudoBtn) {
+            const id = Number(pseudoBtn.dataset.adminPseudoTitle);
+            const track = currentTracks.find((t) => t.id === id);
+            if (!track) return;
+
+            const newTitle = generatePseudoTitle({
+                tags: track.tags || [],
+                exclude: currentTracks.map((t) => t.title),
+            });
+            pseudoBtn.disabled = true;
+            try {
+                const res = await apiPatch(`/api/tracks/${id}`, { title: newTitle });
+                const appliedTitle = res?.track?.title || newTitle;
+                track.title = appliedTitle;
+                const card = pseudoBtn.closest(".song-card");
+                if (card) {
+                    card.dataset.title = appliedTitle.toLowerCase();
+                    const headingEl = card.querySelector("h2");
+                    if (headingEl) headingEl.textContent = appliedTitle;
+                }
+                userTracksCache.clear();
+                showToast(`Pseudo title applied: "${appliedTitle}".`, "success");
+                onArchiveChanged?.();
+            } catch (err) {
+                showToast(err.message, "error");
+            } finally {
+                pseudoBtn.disabled = false;
+            }
             return;
         }
 

@@ -322,7 +322,14 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div class="sm:col-span-2">
-                        <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-title-input">Title *</label>
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <label class="block text-xs font-bold uppercase tracking-wider text-white/60" for="track-title-input">Title *</label>
+                            <button id="track-pseudo-title-btn" type="button"
+                                class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 hover:bg-primary/15 border border-primary/25 text-[10px] font-bold uppercase tracking-wider text-primary cursor-pointer">
+                                <span class="material-symbols-outlined text-xs">auto_fix_high</span>
+                                <span>Generate Pseudo Title</span>
+                            </button>
+                        </div>
                         <input id="track-title-input" type="text" required maxlength="140" placeholder="e.g. Kadıköy Pier Soundscape"
                             class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
                     </div>

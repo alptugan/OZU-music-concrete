@@ -18,6 +18,7 @@ import {
     trimStudentFolderName,
 } from "../src/gdriveFolder.js";
 import { createApp } from "../src/index.js";
+import { generatePseudoTitle } from "../../frontend/src/pseudoTitle.js";
 
 test("gdriveFolder helpers: URL validation, Moodle name trimming, hidden filter, dates, titles", () => {
     assert.equal(
@@ -308,4 +309,19 @@ test("admin import-gdrive-folder/preview route enforces auth, admin role, and Dr
         body: JSON.stringify({ folderUrl: "https://evil.example.com/folder/123" }),
     });
     assert.equal(badUrlRes.status, 400);
+});
+
+test("generatePseudoTitle returns unique, non-empty, emoji-free titles across tag pools", () => {
+    const pools = [["Pure-Tone"], ["Soundscape", "Field Recording"], ["Music Concrete"], []];
+    for (const tags of pools) {
+        const seen = new Set();
+        for (let i = 0; i < 20; i++) {
+            const title = generatePseudoTitle({ tags, exclude: seen });
+            assert.ok(title.length > 0 && title.length <= 60, `Unexpected length for "${title}"`);
+            assert.equal(/\p{Extended_Pictographic}/u.test(title), false, `Emoji found in "${title}"`);
+            assert.equal(seen.has(title.toLowerCase()), false, `Duplicate generated: "${title}"`);
+            seen.add(title.toLowerCase());
+        }
+        assert.equal(seen.size, 20);
+    }
 });

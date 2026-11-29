@@ -1,5 +1,6 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiUploadWithProgress } from "./api.js";
 import { showToast } from "./auth.js";
+import { generatePseudoTitle } from "./pseudoTitle.js";
 
 const DEFAULT_TAGS = [
     "Music Concrete",
@@ -112,6 +113,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const lufsPreviewEl = document.getElementById("upload-lufs-preview");
     const gdriveInput = document.getElementById("track-gdrive-input");
     const titleInput = document.getElementById("track-title-input");
+    const pseudoTitleBtn = document.getElementById("track-pseudo-title-btn");
     const yearInput = document.getElementById("track-year-input");
     const tagsInput = document.getElementById("track-tags-input");
     const suggestedTagsEl = document.getElementById("suggested-tags");
@@ -370,6 +372,19 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     tabFileBtn?.addEventListener("click", () => setSourceType("file"));
     tabGdriveBtn?.addEventListener("click", () => setSourceType("gdrive"));
 
+    pseudoTitleBtn?.addEventListener("click", () => {
+        if (!titleInput) return;
+        const tags = (tagsInput?.value || "")
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean);
+        titleInput.value = generatePseudoTitle({
+            tags,
+            exclude: [titleInput.value.trim()],
+        });
+        titleInput.focus();
+    });
+
     cancelBtn?.addEventListener("click", async () => {
         await cleanupUnconfirmedIfNeeded();
         dialog?.close();
@@ -408,6 +423,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         const user = getUser?.();
         const isAdmin = user?.role === "admin";
         adminPublishWrap?.classList.toggle("hidden", !isAdmin);
+        pseudoTitleBtn?.classList.toggle("hidden", !isAdmin);
         if (adminPublishCheckbox) adminPublishCheckbox.checked = false;
 
         dialog?.showModal();
@@ -428,6 +444,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         filePanel?.classList.add("hidden");
         gdrivePanel?.classList.add("hidden");
         adminPublishWrap?.classList.add("hidden");
+        pseudoTitleBtn?.classList.toggle("hidden", getUser?.()?.role !== "admin");
 
         titleInput.value = track.title || "";
         yearInput.value = track.year || new Date().getFullYear();
