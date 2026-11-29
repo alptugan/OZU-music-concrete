@@ -1,8 +1,28 @@
 import express from "express";
 import path from "node:path";
 import { enqueueLoudnessBackfill, enqueueTrackProcessing } from "../audioPipeline.js";
+import { scanGDriveFolder, slugifyArtist } from "../gdriveFolder.js";
 
 const VALID_STATUSES = new Set(["processing", "pending", "approved", "rejected", "failed"]);
+
+function normalizeImportTags(rawTags) {
+    const list = Array.isArray(rawTags)
+        ? rawTags
+        : typeof rawTags === "string"
+          ? rawTags.split(",")
+          : [];
+    const seen = new Set();
+    const clean = [];
+    for (const item of list) {
+        const tag = String(item || "").trim().slice(0, 32);
+        if (!tag) continue;
+        const lower = tag.toLowerCase();
+        if (seen.has(lower) || clean.length >= 8) continue;
+        seen.add(lower);
+        clean.push(tag);
+    }
+    return clean;
+}
 
 export function createAdminRouter({ config, db, storage, requireAuth, requireAdmin }) {
     const router = express.Router();
@@ -77,6 +97,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
             originalExt: ".audio",
             gdriveUrl: existing.source_gdrive_url,
             maxBytes: config.maxUploadMb * 1024 * 1024,
+            enforceLufsGate: false,
             storage,
             db,
         });
@@ -261,6 +282,103 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         res.json({
             tracks: rows.map((r) => db.formatTrack(r, { includeAdminDetails: true })),
         });
+    });
+
+    router.post("/import-gdrive-folder/preview", async (req, res, next) => {
+        try {
+            const folderUrl = String(req.body?.folderUrl || "").trim();
+            const tags = normalizeImportTags(req.body?.tags);
+            const autoCourseTags = req.body?.autoCourseTags !== false;
+
+            const scan = await scanGDriveFolder(folderUrl, {
+                defaultTags: tags,
+                autoCourseTags,
+            });
+
+            let alreadyImportedCount = 0;
+            const annotated = scan.items.map((item) => {
+                const alreadyImported = Boolean(db.getTrackByGdriveFileId(item.fileId));
+                if (alreadyImported) alreadyImportedCount++;
+                return { ...item, alreadyImported };
+            });
+
+            res.json({
+                folderId: scan.folderId,
+                folderTitle: scan.folderTitle,
+                items: annotated,
+                readyCount: annotated.length - alreadyImportedCount,
+                alreadyImportedCount,
+                skippedCount: scan.skipped.length,
+                skippedSample: scan.skipped.slice(0, 30),
+                warnings: scan.warnings,
+            });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.post("/import-gdrive-folder", async (req, res, next) => {
+        try {
+            const folderUrl = String(req.body?.folderUrl || "").trim();
+            const tags = normalizeImportTags(req.body?.tags);
+            const autoCourseTags = req.body?.autoCourseTags !== false;
+            const targetStatus = req.body?.targetStatus === "approved" ? "approved" : "pending";
+
+            const scan = await scanGDriveFolder(folderUrl, {
+                defaultTags: tags,
+                autoCourseTags,
+            });
+
+            const trackIds = [];
+            let skippedExisting = 0;
+
+            for (const item of scan.items) {
+                if (db.getTrackByGdriveFileId(item.fileId)) {
+                    skippedExisting++;
+                    continue;
+                }
+
+                const email = `${slugifyArtist(item.artistName)}@imported.ozu.local`;
+                const user = db.ensureImportedUser({ email, name: item.artistName });
+                db.ensureTagsExist(item.tags);
+
+                const track = db.createTrack({
+                    userId: user.id,
+                    artistName: item.artistName,
+                    title: item.title,
+                    description: "",
+                    year: item.year,
+                    tags: item.tags,
+                    originalFilename: item.filename,
+                    sourceGdriveUrl: item.gdriveUrl,
+                    targetStatus,
+                    createdAt: item.createdAt,
+                });
+
+                trackIds.push(track.id);
+                enqueueTrackProcessing({
+                    trackId: track.id,
+                    localInputPath: null,
+                    originalExt: path.extname(item.filename) || ".audio",
+                    gdriveUrl: item.gdriveUrl,
+                    maxBytes: config.maxUploadMb * 1024 * 1024,
+                    enforceLufsGate: false,
+                    storage,
+                    db,
+                });
+            }
+
+            res.status(202).json({
+                folderTitle: scan.folderTitle,
+                queued: trackIds.length,
+                skippedExisting,
+                skippedFiles: scan.skipped.length,
+                warnings: scan.warnings,
+                trackIds,
+            });
+        } catch (err) {
+            next(err);
+        }
     });
 
     return router;

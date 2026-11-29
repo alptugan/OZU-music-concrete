@@ -63,6 +63,21 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     const rejectNoteInput = document.getElementById("reject-note-input");
     const rejectCancelBtn = document.getElementById("reject-cancel-btn");
 
+    const importFolderBtn = document.getElementById("admin-import-folder-btn");
+    const importDialog = document.getElementById("admin-import-folder-dialog");
+    const importCancelBtn = document.getElementById("admin-import-cancel-btn");
+    const importScanForm = document.getElementById("admin-import-scan-form");
+    const importUrlInput = document.getElementById("admin-import-folder-url");
+    const importTagsInput = document.getElementById("admin-import-tags");
+    const importStatusSelect = document.getElementById("admin-import-status");
+    const importAutoCourseInput = document.getElementById("admin-import-auto-course");
+    const importScanBtn = document.getElementById("admin-import-scan-btn");
+    const importPreviewEl = document.getElementById("admin-import-preview");
+    const importSummaryEl = document.getElementById("admin-import-summary");
+    const importWarningsEl = document.getElementById("admin-import-warnings");
+    const importRowsEl = document.getElementById("admin-import-preview-rows");
+    const importConfirmBtn = document.getElementById("admin-import-confirm-btn");
+
     let activePanel = "queue"; // "queue" | "users" | "tags"
     let activeStatus = "pending";
     let currentTracks = [];
@@ -73,11 +88,201 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     let userSort = "newest";
     let rejectingTrackId = null;
     let editingUserId = null;
+    let lastScannedPayload = null;
+    let processingPollTimer = null;
     const expandedUsers = new Set();
     const userTracksCache = new Map();
 
     rejectCancelBtn?.addEventListener("click", () => rejectDialog?.close());
     userCancelBtn?.addEventListener("click", () => userDialog?.close());
+    importCancelBtn?.addEventListener("click", () => importDialog?.close());
+
+    function stopProcessingPoll() {
+        if (processingPollTimer) {
+            clearInterval(processingPollTimer);
+            processingPollTimer = null;
+        }
+    }
+
+    function startProcessingPoll() {
+        stopProcessingPoll();
+        processingPollTimer = setInterval(async () => {
+            if (activePanel !== "queue" || section?.classList.contains("hidden")) {
+                stopProcessingPoll();
+                return;
+            }
+            try {
+                const data = await apiGet(`/api/admin/tracks?status=${encodeURIComponent(activeStatus)}`);
+                renderStatusTabs(data.counts);
+                onPendingCountChanged?.(data.counts?.pending || 0);
+                if ((data.counts?.processing || 0) === 0) {
+                    stopProcessingPoll();
+                    if (activeStatus === "processing") {
+                        activeStatus = lastScannedPayload?.targetStatus === "approved" ? "approved" : "pending";
+                    }
+                    await loadQueue();
+                    await Promise.all([loadUsers(), loadTags()]);
+                    onArchiveChanged?.();
+                } else if (activeStatus === "processing") {
+                    currentTracks = data.tracks || [];
+                    if (currentTracks.length > 0 && listEl) {
+                        await loadQueue();
+                    }
+                }
+            } catch {
+                // ignore transient poll error
+            }
+        }, 4000);
+    }
+
+    function resetImportModal() {
+        lastScannedPayload = null;
+        importScanForm?.reset();
+        if (importAutoCourseInput) importAutoCourseInput.checked = true;
+        if (importStatusSelect) importStatusSelect.value = "pending";
+        importPreviewEl?.classList.add("hidden");
+        importWarningsEl?.classList.add("hidden");
+        if (importRowsEl) importRowsEl.innerHTML = "";
+        if (importSummaryEl) importSummaryEl.innerHTML = "";
+        if (importConfirmBtn) {
+            importConfirmBtn.disabled = true;
+            importConfirmBtn.textContent = "Import Tracks";
+        }
+    }
+
+    importFolderBtn?.addEventListener("click", () => {
+        resetImportModal();
+        importDialog?.showModal();
+    });
+
+    importScanForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const folderUrl = importUrlInput?.value.trim() || "";
+        if (!folderUrl) return;
+
+        const tags = (importTagsInput?.value || "")
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean);
+        const autoCourseTags = importAutoCourseInput?.checked ?? true;
+        const targetStatus = importStatusSelect?.value === "approved" ? "approved" : "pending";
+
+        if (importScanBtn) {
+            importScanBtn.disabled = true;
+            importScanBtn.querySelector("span:last-child").textContent = "Scanning...";
+        }
+        if (importConfirmBtn) {
+            importConfirmBtn.disabled = true;
+            importConfirmBtn.textContent = "Import Tracks";
+        }
+        lastScannedPayload = null;
+
+        try {
+            const data = await apiPost("/api/admin/import-gdrive-folder/preview", {
+                folderUrl,
+                tags,
+                autoCourseTags,
+            });
+
+            importPreviewEl?.classList.remove("hidden");
+
+            if (importSummaryEl) {
+                importSummaryEl.innerHTML = `
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <span class="font-bold text-white">${escapeHtml(data.folderTitle)}</span>
+                            <span class="text-white/50 ml-2">(${data.items.length} audio file(s))</span>
+                        </div>
+                        <div class="flex flex-wrap gap-3 text-[11px]">
+                            <span class="text-primary font-bold">${data.readyCount} Ready</span>
+                            <span class="text-white/55">${data.alreadyImportedCount} Already Imported</span>
+                            <span class="text-white/55">${data.skippedCount} Hidden/Non-Audio Skipped</span>
+                        </div>
+                    </div>
+                `;
+            }
+
+            if (importWarningsEl) {
+                if (data.warnings && data.warnings.length > 0) {
+                    importWarningsEl.innerHTML = data.warnings.map((w) => escapeHtml(w)).join("<br/>");
+                    importWarningsEl.classList.remove("hidden");
+                } else {
+                    importWarningsEl.classList.add("hidden");
+                }
+            }
+
+            if (importRowsEl) {
+                if (data.items.length === 0) {
+                    importRowsEl.innerHTML = `<tr><td colspan="5" class="py-6 px-3 text-center text-white/50">No supported audio files found in this folder.</td></tr>`;
+                } else {
+                    importRowsEl.innerHTML = data.items
+                        .map((item) => {
+                            const tagsHtml = (item.tags || [])
+                                .map((t) => `<span class="inline-block px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-white/80 mr-1">${escapeHtml(t)}</span>`)
+                                .join("");
+                            const stateHtml = item.alreadyImported
+                                ? `<span class="text-white/45 font-bold uppercase text-[10px]">Already Imported</span>`
+                                : `<span class="text-emerald-300 font-bold uppercase text-[10px]">Ready</span>`;
+                            return `
+                                <tr>
+                                    <td class="py-2 px-3 text-white font-medium">${escapeHtml(item.artistName)}</td>
+                                    <td class="py-2 px-3 text-white/85">
+                                        <div>${escapeHtml(item.title)}</div>
+                                        <div class="text-[10px] text-white/40 truncate max-w-[220px]" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
+                                    </td>
+                                    <td class="py-2 px-3 font-mono text-white/70 whitespace-nowrap">${escapeHtml(item.dateDisplay || String(item.year || ""))}</td>
+                                    <td class="py-2 px-3">${tagsHtml || '<span class="text-white/30">—</span>'}</td>
+                                    <td class="py-2 px-3 text-right whitespace-nowrap">${stateHtml}</td>
+                                </tr>
+                            `;
+                        })
+                        .join("");
+                }
+            }
+
+            if (data.readyCount > 0 && importConfirmBtn) {
+                lastScannedPayload = { folderUrl, tags, autoCourseTags, targetStatus };
+                importConfirmBtn.disabled = false;
+                importConfirmBtn.textContent = `Import ${data.readyCount} Track(s)`;
+            } else if (importConfirmBtn) {
+                importConfirmBtn.disabled = true;
+                importConfirmBtn.textContent = "Nothing New to Import";
+            }
+        } catch (err) {
+            showToast(err.message, "error");
+        } finally {
+            if (importScanBtn) {
+                importScanBtn.disabled = false;
+                importScanBtn.querySelector("span:last-child").textContent = "Scan Folder";
+            }
+        }
+    });
+
+    importConfirmBtn?.addEventListener("click", async () => {
+        if (!lastScannedPayload) return;
+        const payload = {
+            ...lastScannedPayload,
+            targetStatus: importStatusSelect?.value === "approved" ? "approved" : "pending",
+        };
+        lastScannedPayload = payload;
+        importConfirmBtn.disabled = true;
+        importConfirmBtn.textContent = "Queueing...";
+
+        try {
+            const res = await apiPost("/api/admin/import-gdrive-folder", payload);
+            importDialog?.close();
+            showToast(`Queued ${res.queued} track(s) for audio processing.`, "success");
+            activeStatus = "processing";
+            await switchAdminPanel("queue");
+            if (res.queued > 0) {
+                startProcessingPoll();
+            }
+        } catch (err) {
+            showToast(err.message, "error");
+            importConfirmBtn.disabled = false;
+            importConfirmBtn.textContent = "Import Tracks";
+        }
+    });
 
     rejectForm?.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -171,11 +376,12 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
 
         if (panel === "queue") {
-            loadQueue();
+            return loadQueue();
         } else {
+            stopProcessingPoll();
             destroyAllPlayers();
-            if (panel === "users") loadUsers();
-            if (panel === "tags") loadTags();
+            if (panel === "users") return loadUsers();
+            if (panel === "tags") return loadTags();
         }
     }
 

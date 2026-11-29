@@ -164,9 +164,9 @@ export function createDb(dbPath) {
         insertTrack: db.prepare(`
             INSERT INTO tracks (
                 user_id, artist_name, title, description, year, tags_json,
-                original_filename, source_gdrive_url, lufs_integrated, status, target_status
+                original_filename, source_gdrive_url, lufs_integrated, status, target_status, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, COALESCE(?, datetime('now')))
         `),
         getTrackById: db.prepare(`
             SELECT t.*, u.email AS uploader_email, u.avatar_key AS user_avatar_key, u.avatar_url AS user_avatar_url
@@ -176,6 +176,11 @@ export function createDb(dbPath) {
         `),
         getTrackByGdriveAndArtist: db.prepare(`
             SELECT * FROM tracks WHERE source_gdrive_url = ? AND artist_name = ? LIMIT 1
+        `),
+        getTrackByGdriveFileId: db.prepare(`
+            SELECT * FROM tracks
+            WHERE source_gdrive_url LIKE ? OR source_gdrive_url LIKE ?
+            LIMIT 1
         `),
         listApprovedTracks: db.prepare(`
             SELECT t.*
@@ -564,6 +569,7 @@ export function createDb(dbPath) {
             sourceGdriveUrl = null,
             lufsIntegrated = null,
             targetStatus = "pending",
+            createdAt = null,
         }) {
             const info = stmts.insertTrack.run(
                 userId,
@@ -576,6 +582,7 @@ export function createDb(dbPath) {
                 sourceGdriveUrl,
                 lufsIntegrated,
                 targetStatus,
+                createdAt,
             );
             return stmts.getTrackById.get(Number(info.lastInsertRowid));
         },
@@ -586,6 +593,12 @@ export function createDb(dbPath) {
 
         getTrackByGdriveAndArtist(gdriveUrl, artistName) {
             return stmts.getTrackByGdriveAndArtist.get(gdriveUrl, artistName);
+        },
+
+        getTrackByGdriveFileId(fileId) {
+            const cleanId = String(fileId || "").trim();
+            if (!cleanId) return null;
+            return stmts.getTrackByGdriveFileId.get(`%/file/d/${cleanId}%`, `%id=${cleanId}%`);
         },
 
         setTrackCover(trackId, coverKey) {
