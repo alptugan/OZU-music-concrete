@@ -329,6 +329,18 @@ test("generatePseudoTitle returns unique, non-empty, emoji-free titles across ta
 
 test("hash router parses and builds exact view, profile, and admin tab routes", () => {
     assert.deepEqual(parseRouteHash(""), {
+        view: "featured",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#featured"), {
+        view: "featured",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#feed"), {
         view: "feed",
         profileUserId: null,
         adminPanel: "queue",
@@ -352,6 +364,12 @@ test("hash router parses and builds exact view, profile, and admin tab routes", 
         adminPanel: "queue",
         adminStatus: "approved",
     });
+    assert.deepEqual(parseRouteHash("#admin/queue/featured"), {
+        view: "admin",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "featured",
+    });
     assert.deepEqual(parseRouteHash("#admin/pending"), {
         view: "admin",
         profileUserId: null,
@@ -371,17 +389,19 @@ test("hash router parses and builds exact view, profile, and admin tab routes", 
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#unknown/route"), {
-        view: "feed",
+        view: "featured",
         profileUserId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
 
+    assert.equal(buildRouteHash({ view: "featured" }), "#featured");
     assert.equal(buildRouteHash({ view: "feed" }), "#feed");
     assert.equal(buildRouteHash({ view: "feed", profileUserId: 42 }), "#profile/42");
     assert.equal(buildRouteHash({ view: "mine" }), "#mine");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "pending" }), "#admin/queue/pending");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "approved" }), "#admin/queue/approved");
+    assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "featured" }), "#admin/queue/featured");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "users" }), "#admin/users");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "tags" }), "#admin/tags");
 });

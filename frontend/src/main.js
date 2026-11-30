@@ -1,25 +1,51 @@
 /**
  * Main Entry Point
- * Orchestrates view navigation (Feed / Student Profile / My Tracks / Admin Queue),
- * track rendering, WaveSurfer playback, search, and tag filtering.
+ * Orchestrates view navigation (Featured / Feed / Student Profile / My Tracks / Admin Queue),
+ * lazy-loaded track rendering, WaveSurfer playback, search, year, and tag filtering.
  */
 import "./style.css";
 import { apiDelete, apiGet } from "./api.js";
 import { fetchAuthState, initAuthUi, showToast } from "./auth.js";
 import { initUploadModal } from "./upload.js";
 import { initAdminView } from "./admin.js";
-import { fetchPublicTracks, renderSongCard, extractAllTags, renderTagFilters, updateSongCardMeta } from "./songRenderer.js";
+import {
+    fetchPublicTracksPage,
+    renderSongCard,
+    renderTagFilters,
+    renderYearFilters,
+    updateSongCardMeta,
+} from "./songRenderer.js";
 import { parseRouteHash, buildRouteHash } from "./router.js";
-import { initPlayer, toggleSpectrogram, setSpectrogramScale, togglePlay, toggleLufsNormalization, destroyAllPlayers, updateAllWaveformColors } from "./player.js";
+import {
+    initPlayer,
+    toggleSpectrogram,
+    setSpectrogramScale,
+    togglePlay,
+    toggleLufsNormalization,
+    destroyAllPlayers,
+    updateAllWaveformColors,
+} from "./player.js";
+
+const FEED_PAGE_SIZE = 12;
 
 let authState = { user: null, authEnabled: false, devAuthEnabled: false, allowedDomains: [] };
 let allSongs = [];
+let featuredSongs = [];
 let myTracksCache = [];
 let activeTags = new Set();
+let activeYears = new Set();
 let searchQuery = "";
-let currentView = "feed"; // "feed" | "mine" | "admin"
+let currentView = "featured"; // "featured" | "feed" | "mine" | "admin"
 let profileUserId = null;
 let myTracksPollTimer = null;
+
+let feedOffset = 0;
+let feedTotal = 0;
+let feedHasMore = false;
+let feedLoadingMore = false;
+let feedRequestSeq = 0;
+let feedPlayerObserver = null;
+const feedObservedIds = new Set();
 
 function setupLazyPlayers(tracks, containerSelector) {
     const initialized = new Set();
@@ -47,122 +73,267 @@ function setupLazyPlayers(tracks, containerSelector) {
     });
 }
 
-function filterFeedSongs() {
-    const songList = document.getElementById("song-list");
-    const noResults = document.getElementById("song-list-no-results");
-    if (!songList) return;
+function observeFeedWaveforms(newTracks) {
+    if (!feedPlayerObserver) {
+        feedPlayerObserver = new IntersectionObserver(
+            (entries) => {
+                entries.forEach((entry) => {
+                    if (!entry.isIntersecting) return;
+                    const songId = parseInt(entry.target.id.replace("waveform-", ""), 10);
+                    if (!feedObservedIds.has(songId)) {
+                        const song = allSongs.find((s) => s.id === songId);
+                        if (song) {
+                            initPlayer(song, `#song-list #waveform-${songId}`);
+                            feedObservedIds.add(songId);
+                        }
+                    }
+                });
+            },
+            { rootMargin: "250px" },
+        );
+    }
 
-    let visibleCount = 0;
-    const cards = songList.querySelectorAll(".song-card");
-    cards.forEach((card) => {
-        const title = card.dataset.title || "";
-        const artist = card.dataset.artist || "";
-        const tags = card.dataset.tags || "";
-
-        const matchesSearch =
-            !searchQuery || title.includes(searchQuery) || artist.includes(searchQuery) || tags.includes(searchQuery);
-
-        let matchesTags = true;
-        if (activeTags.size > 0) {
-            const cardTags = tags.split(",").filter(Boolean);
-            matchesTags = Array.from(activeTags).some((tag) => cardTags.includes(tag.toLowerCase()));
-        }
-
-        if (matchesSearch && matchesTags) {
-            card.classList.remove("hidden");
-            visibleCount++;
-        } else {
-            card.classList.add("hidden");
-        }
+    newTracks.forEach((song) => {
+        if (!song.streamUrl || song.status === "processing" || song.status === "failed") return;
+        const el = document.querySelector(`#song-list #waveform-${song.id}`);
+        if (el) feedPlayerObserver.observe(el);
     });
+}
 
-    if (noResults) {
-        noResults.classList.toggle("hidden", visibleCount > 0 || cards.length === 0);
+function resetFeedObservers() {
+    if (feedPlayerObserver) {
+        feedPlayerObserver.disconnect();
+        feedPlayerObserver = null;
+    }
+    feedObservedIds.clear();
+}
+
+function updateProfileBanner(u) {
+    const profileBanner = document.getElementById("student-profile-banner");
+    if (!profileBanner) return;
+    if (!u) {
+        profileBanner.classList.add("hidden");
+        return;
+    }
+    profileBanner.classList.remove("hidden");
+    const avatarSlot = document.getElementById("student-profile-avatar-slot");
+    const initialsEl = document.getElementById("student-profile-initials");
+    document.getElementById("student-profile-name").textContent = u.name;
+    document.getElementById("student-profile-bio").textContent =
+        u.bio || "Communication Design Sound Archive contributor.";
+    if (u.avatarUrl) {
+        avatarSlot.innerHTML = "";
+        const img = document.createElement("img");
+        img.src = u.avatarUrl;
+        img.alt = u.name || "Student avatar";
+        img.className = "w-full h-full object-cover";
+        avatarSlot.appendChild(img);
+        avatarSlot.classList.remove("hidden");
+        initialsEl.classList.add("hidden");
+    } else {
+        avatarSlot.innerHTML = "";
+        avatarSlot.classList.add("hidden");
+        initialsEl.classList.remove("hidden");
+        initialsEl.textContent = (u.name || "S").slice(0, 1).toUpperCase();
     }
 }
 
-async function loadFeed() {
+function updateLoadMoreFooter() {
+    const wrapEl = document.getElementById("feed-load-more-wrap");
+    const statusEl = document.getElementById("feed-load-status");
+    const btnEl = document.getElementById("feed-load-more-btn");
+    if (!wrapEl) return;
+
+    const shouldShowWrap = allSongs.length > 0 && (feedHasMore || feedTotal > FEED_PAGE_SIZE);
+    wrapEl.classList.toggle("hidden", !shouldShowWrap);
+    if (statusEl) {
+        const plural = feedTotal === 1 ? "track" : "tracks";
+        statusEl.textContent = `Showing ${allSongs.length} of ${feedTotal} ${plural}`;
+    }
+    if (btnEl) {
+        btnEl.classList.toggle("hidden", !feedHasMore);
+        btnEl.disabled = feedLoadingMore;
+        btnEl.textContent = feedLoadingMore ? "Loading..." : "Load More Tracks";
+    }
+}
+
+async function loadFeatured() {
+    const listEl = document.getElementById("featured-track-list");
+    const loadingEl = document.getElementById("featured-loading");
+    const emptyEl = document.getElementById("featured-empty");
+    const footerCtaEl = document.getElementById("featured-footer-cta");
+    const ctaLabelEl = document.getElementById("featured-cta-label");
+
+    if (!listEl) return;
+
+    destroyAllPlayers();
+    listEl.innerHTML = "";
+    emptyEl?.classList.add("hidden");
+    footerCtaEl?.classList.add("hidden");
+    loadingEl?.classList.remove("hidden");
+
+    try {
+        const page = await fetchPublicTracksPage({ featured: true });
+        featuredSongs = page.tracks || [];
+        loadingEl?.classList.add("hidden");
+
+        if (featuredSongs.length === 0) {
+            emptyEl?.classList.remove("hidden");
+            return;
+        }
+
+        featuredSongs.forEach((song) => {
+            renderSongCard(song, listEl);
+        });
+        setupLazyPlayers(featuredSongs, "#featured-track-list");
+
+        const totalApproved = page.facets?.totalApproved ?? 0;
+        if (ctaLabelEl) {
+            ctaLabelEl.textContent =
+                totalApproved > 0 ? `Explore All ${totalApproved} Tracks in Feed` : "Explore All Tracks in Feed";
+        }
+        footerCtaEl?.classList.remove("hidden");
+    } catch (err) {
+        console.error("Failed to load featured showcase:", err);
+        loadingEl?.classList.add("hidden");
+        if (emptyEl) {
+            emptyEl.classList.remove("hidden");
+            const msg = emptyEl.querySelector("p");
+            if (msg) msg.textContent = "Failed to load featured works. Please try again later.";
+        }
+    }
+}
+
+async function loadFeed({ reset = true } = {}) {
     const songListEl = document.getElementById("song-list");
     const loadingEl = document.getElementById("song-list-loading");
     const emptyEl = document.getElementById("song-list-empty");
     const noResultsEl = document.getElementById("song-list-no-results");
     const tagFiltersEl = document.getElementById("tag-filters");
+    const yearSectionEl = document.getElementById("year-filter-section");
+    const yearFiltersEl = document.getElementById("year-filters");
+    const clearYearBtn = document.getElementById("clear-year-filter-btn");
     const statTracks = document.getElementById("stat-tracks");
     const statTags = document.getElementById("stat-tags");
-    const profileBanner = document.getElementById("student-profile-banner");
 
     if (!songListEl) return;
+    if (!reset && (!feedHasMore || feedLoadingMore)) return;
 
-    destroyAllPlayers();
-    songListEl.innerHTML = "";
-    activeTags.clear();
-    emptyEl?.classList.add("hidden");
-    noResultsEl?.classList.add("hidden");
-    loadingEl?.classList.remove("hidden");
+    const reqId = reset ? ++feedRequestSeq : feedRequestSeq;
+
+    if (reset) {
+        resetFeedObservers();
+        destroyAllPlayers();
+        songListEl.innerHTML = "";
+        allSongs = [];
+        feedOffset = 0;
+        feedTotal = 0;
+        feedHasMore = false;
+        feedLoadingMore = false;
+        emptyEl?.classList.add("hidden");
+        noResultsEl?.classList.add("hidden");
+        updateLoadMoreFooter();
+        loadingEl?.classList.remove("hidden");
+    } else {
+        feedLoadingMore = true;
+        updateLoadMoreFooter();
+    }
 
     try {
-        if (profileUserId) {
-            const profileData = await apiGet(`/api/users/${profileUserId}`);
-            const u = profileData.user;
-            if (profileBanner && u) {
-                profileBanner.classList.remove("hidden");
-                const avatarSlot = document.getElementById("student-profile-avatar-slot");
-                const initialsEl = document.getElementById("student-profile-initials");
-                document.getElementById("student-profile-name").textContent = u.name;
-                document.getElementById("student-profile-bio").textContent = u.bio || "Communication Design Sound Archive contributor.";
-                if (u.avatarUrl) {
-                    avatarSlot.innerHTML = "";
-                    const img = document.createElement("img");
-                    img.src = u.avatarUrl;
-                    img.alt = u.name || "Student avatar";
-                    img.className = "w-full h-full object-cover";
-                    avatarSlot.appendChild(img);
-                    avatarSlot.classList.remove("hidden");
-                    initialsEl.classList.add("hidden");
-                } else {
-                    avatarSlot.innerHTML = "";
-                    avatarSlot.classList.add("hidden");
-                    initialsEl.classList.remove("hidden");
-                    initialsEl.textContent = (u.name || "S").slice(0, 1).toUpperCase();
-                }
+        if (reset) {
+            if (profileUserId) {
+                const profileData = await apiGet(`/api/users/${profileUserId}`);
+                if (reqId !== feedRequestSeq) return;
+                updateProfileBanner(profileData.user);
+            } else {
+                updateProfileBanner(null);
             }
-        } else {
-            profileBanner?.classList.add("hidden");
         }
 
-        allSongs = await fetchPublicTracks(profileUserId ? { userId: profileUserId } : {});
+        const page = await fetchPublicTracksPage({
+            userId: profileUserId || "",
+            tags: Array.from(activeTags),
+            years: Array.from(activeYears),
+            q: searchQuery,
+            limit: FEED_PAGE_SIZE,
+            offset: reset ? 0 : feedOffset,
+        });
+
+        if (reqId !== feedRequestSeq) return;
+
         loadingEl?.classList.add("hidden");
+        feedLoadingMore = false;
 
-        const allTags = extractAllTags(allSongs);
-        if (tagFiltersEl) {
-            renderTagFilters(allTags, tagFiltersEl, (tag, isActive) => {
-                if (isActive) activeTags.add(tag);
-                else activeTags.delete(tag);
-                filterFeedSongs();
-            });
+        const tracks = page.tracks || [];
+        feedTotal = page.total ?? tracks.length;
+        feedHasMore = Boolean(page.hasMore);
+        feedOffset = page.nextOffset ?? allSongs.length + tracks.length;
+
+        if (reset) {
+            const facets = page.facets || { totalApproved: 0, tags: [], years: [] };
+            if (statTracks) statTracks.textContent = String(facets.totalApproved ?? feedTotal);
+            if (statTags) statTags.textContent = String((facets.tags || []).length);
+
+            if (yearFiltersEl) {
+                const years = facets.years || [];
+                yearSectionEl?.classList.toggle("hidden", years.length === 0);
+                clearYearBtn?.classList.toggle("hidden", activeYears.size === 0);
+                renderYearFilters(
+                    years,
+                    yearFiltersEl,
+                    (year, isActive) => {
+                        if (isActive) activeYears.add(year);
+                        else activeYears.delete(year);
+                        clearYearBtn?.classList.toggle("hidden", activeYears.size === 0);
+                        loadFeed({ reset: true });
+                    },
+                    activeYears,
+                );
+            }
+
+            if (tagFiltersEl) {
+                renderTagFilters(
+                    facets.tags || [],
+                    tagFiltersEl,
+                    (tag, isActive) => {
+                        if (isActive) activeTags.add(tag);
+                        else activeTags.delete(tag);
+                        loadFeed({ reset: true });
+                    },
+                    activeTags,
+                );
+            }
         }
 
-        if (statTracks) statTracks.textContent = String(allSongs.length);
-        if (statTags) statTags.textContent = String(allTags.length);
-
-        if (allSongs.length === 0) {
-            emptyEl?.classList.remove("hidden");
+        if (reset && tracks.length === 0) {
+            const hasActiveFilters = activeTags.size > 0 || activeYears.size > 0 || Boolean(searchQuery);
+            if (hasActiveFilters || (page.facets?.totalApproved ?? 0) > 0) {
+                noResultsEl?.classList.remove("hidden");
+            } else {
+                emptyEl?.classList.remove("hidden");
+            }
+            updateLoadMoreFooter();
             return;
         }
 
-        allSongs.forEach((song) => {
+        allSongs = reset ? tracks : allSongs.concat(tracks);
+        tracks.forEach((song) => {
             renderSongCard(song, songListEl);
         });
-
-        setupLazyPlayers(allSongs, "#song-list");
-        filterFeedSongs();
+        observeFeedWaveforms(tracks);
+        updateLoadMoreFooter();
     } catch (err) {
+        if (reqId !== feedRequestSeq) return;
         console.error("Failed to load archive:", err);
+        feedLoadingMore = false;
         loadingEl?.classList.add("hidden");
-        if (emptyEl) {
+        updateLoadMoreFooter();
+        if (reset && emptyEl) {
             emptyEl.classList.remove("hidden");
             const msg = emptyEl.querySelector("p");
             if (msg) msg.textContent = "Failed to load the archive. Please try again later.";
+        } else {
+            showToast(err.message || "Failed to load more tracks.", "error");
         }
     }
 }
@@ -240,7 +411,6 @@ async function loadMyTracks(uploadModal) {
                     await apiDelete(`/api/tracks/${id}`);
                     showToast("Track deleted.", "info");
                     await loadMyTracks(uploadModal);
-                    await loadFeedIfNeeded();
                 } catch (err) {
                     showToast(err.message, "error");
                 }
@@ -252,12 +422,6 @@ async function loadMyTracks(uploadModal) {
         }
     } catch (err) {
         showToast(err.message, "error");
-    }
-}
-
-async function loadFeedIfNeeded() {
-    if (currentView === "feed") {
-        await loadFeed();
     }
 }
 
@@ -277,13 +441,49 @@ function updateNavStyles(view) {
     });
 }
 
+function handlePublicCardClick(e, { onArtistSelect } = {}) {
+    const artistBtn = e.target.closest("[data-artist-user-id]");
+    if (artistBtn) {
+        onArtistSelect?.(Number(artistBtn.dataset.artistUserId));
+        return;
+    }
+
+    const playBtn = e.target.closest("[data-play-id]");
+    if (playBtn) {
+        togglePlay(parseInt(playBtn.dataset.playId, 10));
+        return;
+    }
+
+    const toggleBtn = e.target.closest("[data-toggle-id]");
+    if (toggleBtn) {
+        toggleSpectrogram(parseInt(toggleBtn.dataset.toggleId, 10));
+        return;
+    }
+
+    const scaleBtn = e.target.closest("[data-spec-scale]");
+    if (scaleBtn) {
+        setSpectrogramScale(Number(scaleBtn.dataset.songId), scaleBtn.dataset.specScale);
+        return;
+    }
+
+    const lufsBtn = e.target.closest("[data-lufs-toggle]");
+    if (lufsBtn) {
+        toggleLufsNormalization(Number(lufsBtn.dataset.lufsToggle));
+    }
+}
+
 async function init() {
+    const featuredSection = document.getElementById("featured-section");
+    const featuredListEl = document.getElementById("featured-track-list");
     const feedSection = document.getElementById("feed-section");
     const myTracksSection = document.getElementById("my-tracks-section");
     const adminSection = document.getElementById("admin-section");
     const songListEl = document.getElementById("song-list");
     const searchInput = document.getElementById("search");
     const clearProfileBtn = document.getElementById("clear-profile-filter-btn");
+    const clearYearBtn = document.getElementById("clear-year-filter-btn");
+    const loadMoreBtn = document.getElementById("feed-load-more-btn");
+    const scrollSentinelEl = document.getElementById("feed-scroll-sentinel");
     const myTracksUploadBtn = document.getElementById("my-tracks-upload-btn");
     const adminPendingBadge = document.getElementById("admin-pending-badge");
 
@@ -295,6 +495,7 @@ async function init() {
 
     let uploadModal;
     let adminView;
+    let searchDebounceTimer = null;
 
     function syncRouteHash({ replace = false } = {}) {
         const adminState = adminView?.getState?.() || { panel: "queue", status: "pending" };
@@ -322,8 +523,10 @@ async function init() {
             myTracksPollTimer = null;
         }
 
-        // Clear players and inactive list DOM so duplicate element IDs never coexist across tabs
+        // Clear players and inactive list DOMs so duplicate element IDs never coexist across views
+        resetFeedObservers();
         destroyAllPlayers();
+        if (view !== "featured" && featuredListEl) featuredListEl.innerHTML = "";
         if (view !== "feed" && songListEl) songListEl.innerHTML = "";
         const myListEl = document.getElementById("my-tracks-list");
         if (view !== "mine" && myListEl) myListEl.innerHTML = "";
@@ -333,6 +536,7 @@ async function init() {
         currentView = view;
         updateNavStyles(view);
 
+        featuredSection?.classList.toggle("hidden", view !== "featured");
         feedSection?.classList.toggle("hidden", view !== "feed");
         myTracksSection?.classList.toggle("hidden", view !== "mine");
         adminSection?.classList.toggle("hidden", view !== "admin");
@@ -341,8 +545,10 @@ async function init() {
             syncRouteHash({ replace: replaceHash });
         }
 
-        if (view === "feed") {
-            await loadFeed();
+        if (view === "featured") {
+            await loadFeatured();
+        } else if (view === "feed") {
+            await loadFeed({ reset: true });
         } else if (view === "mine") {
             await loadMyTracks(uploadModal);
         } else if (view === "admin") {
@@ -385,7 +591,8 @@ async function init() {
     adminView = initAdminView({
         onEditTrack: (track) => uploadModal.openEdit(track),
         onArchiveChanged: () => {
-            if (currentView === "feed") loadFeed();
+            if (currentView === "featured") loadFeatured();
+            if (currentView === "feed") loadFeed({ reset: true });
         },
         onPendingCountChanged: (count) => {
             if (!adminPendingBadge) return;
@@ -394,6 +601,10 @@ async function init() {
         },
         onViewUserProfile: (userId) => {
             profileUserId = Number(userId);
+            activeTags.clear();
+            activeYears.clear();
+            searchQuery = "";
+            if (searchInput) searchInput.value = "";
             switchView("feed");
             window.scrollTo({ top: 0, behavior: "smooth" });
         },
@@ -411,11 +622,11 @@ async function init() {
         let redirected = false;
 
         if (targetView === "admin" && authState.user?.role !== "admin") {
-            targetView = "feed";
+            targetView = "featured";
             nextProfileUserId = null;
             redirected = true;
         } else if (targetView === "mine" && !authState.user) {
-            targetView = "feed";
+            targetView = "featured";
             nextProfileUserId = null;
             redirected = true;
         }
@@ -440,12 +651,14 @@ async function init() {
             if (user?.role === "admin") {
                 adminView.refreshPendingBadge();
             }
-            if (currentView === "feed") {
-                await loadFeed();
+            if (currentView === "featured") {
+                await loadFeatured();
+            } else if (currentView === "feed") {
+                await loadFeed({ reset: true });
             } else if (currentView === "mine" && user) {
                 await loadMyTracks(uploadModal);
             } else if (!user) {
-                await switchView("feed");
+                await switchView("featured");
             }
         },
     });
@@ -472,47 +685,72 @@ async function init() {
     clearProfileBtn?.addEventListener("click", () => {
         profileUserId = null;
         syncRouteHash();
-        loadFeed();
+        loadFeed({ reset: true });
     });
 
-    // Feed song card click delegation (play, spectrogram, artist profile)
+    clearYearBtn?.addEventListener("click", () => {
+        activeYears.clear();
+        clearYearBtn.classList.add("hidden");
+        loadFeed({ reset: true });
+    });
+
+    loadMoreBtn?.addEventListener("click", () => {
+        loadFeed({ reset: false });
+    });
+
+    if (scrollSentinelEl) {
+        const scrollObserver = new IntersectionObserver(
+            (entries) => {
+                if (
+                    entries.some((entry) => entry.isIntersecting) &&
+                    currentView === "feed" &&
+                    feedHasMore &&
+                    !feedLoadingMore
+                ) {
+                    loadFeed({ reset: false });
+                }
+            },
+            { rootMargin: "350px" },
+        );
+        scrollObserver.observe(scrollSentinelEl);
+    }
+
+    // Featured & Feed card click delegation
+    featuredListEl?.addEventListener("click", (e) => {
+        handlePublicCardClick(e, {
+            onArtistSelect: (userId) => {
+                profileUserId = userId;
+                activeTags.clear();
+                activeYears.clear();
+                searchQuery = "";
+                if (searchInput) searchInput.value = "";
+                switchView("feed");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+            },
+        });
+    });
+
     songListEl?.addEventListener("click", (e) => {
-        const artistBtn = e.target.closest("[data-artist-user-id]");
-        if (artistBtn) {
-            profileUserId = Number(artistBtn.dataset.artistUserId);
-            syncRouteHash();
-            loadFeed();
-            window.scrollTo({ top: 0, behavior: "smooth" });
-            return;
-        }
-
-        const playBtn = e.target.closest("[data-play-id]");
-        if (playBtn) {
-            togglePlay(parseInt(playBtn.dataset.playId, 10));
-            return;
-        }
-
-        const toggleBtn = e.target.closest("[data-toggle-id]");
-        if (toggleBtn) {
-            toggleSpectrogram(parseInt(toggleBtn.dataset.toggleId, 10));
-            return;
-        }
-
-        const scaleBtn = e.target.closest("[data-spec-scale]");
-        if (scaleBtn) {
-            setSpectrogramScale(Number(scaleBtn.dataset.songId), scaleBtn.dataset.specScale);
-            return;
-        }
-
-        const lufsBtn = e.target.closest("[data-lufs-toggle]");
-        if (lufsBtn) {
-            toggleLufsNormalization(Number(lufsBtn.dataset.lufsToggle));
-        }
+        handlePublicCardClick(e, {
+            onArtistSelect: (userId) => {
+                profileUserId = userId;
+                activeTags.clear();
+                activeYears.clear();
+                syncRouteHash();
+                loadFeed({ reset: true });
+                window.scrollTo({ top: 0, behavior: "smooth" });
+            },
+        });
     });
 
     searchInput?.addEventListener("input", (e) => {
         searchQuery = e.target.value.toLowerCase().trim();
-        filterFeedSongs();
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+            if (currentView === "feed") {
+                loadFeed({ reset: true });
+            }
+        }, 220);
     });
 
     window.addEventListener("hashchange", () => {

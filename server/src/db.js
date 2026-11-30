@@ -74,6 +74,13 @@ export function createDb(dbPath) {
     if (!trackCols.has("lufs_confirmed")) {
         db.exec("ALTER TABLE tracks ADD COLUMN lufs_confirmed INTEGER NOT NULL DEFAULT 1;");
     }
+    if (!trackCols.has("featured")) {
+        db.exec("ALTER TABLE tracks ADD COLUMN featured INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!trackCols.has("featured_at")) {
+        db.exec("ALTER TABLE tracks ADD COLUMN featured_at TEXT;");
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tracks_featured ON tracks(featured, status);");
 
     // Seed tags table from defaults and any existing track tags
     const seedTagStmt = db.prepare("INSERT OR IGNORE INTO tags (name) VALUES (?)");
@@ -211,6 +218,25 @@ export function createDb(dbPath) {
         countTracksByStatus: db.prepare(`
             SELECT status, COUNT(*) AS count FROM tracks WHERE lufs_confirmed = 1 GROUP BY status
         `),
+        listAdminFeaturedTracks: db.prepare(`
+            SELECT t.*, u.email AS uploader_email
+            FROM tracks t
+            LEFT JOIN users u ON u.id = t.user_id
+            WHERE t.status = 'approved' AND t.featured = 1 AND t.lufs_confirmed = 1
+            ORDER BY t.featured_at DESC, t.created_at DESC, t.id DESC
+        `),
+        countFeaturedTracks: db.prepare(`
+            SELECT COUNT(*) AS count
+            FROM tracks
+            WHERE status = 'approved' AND featured = 1 AND lufs_confirmed = 1
+        `),
+        setTrackFeatured: db.prepare(`
+            UPDATE tracks
+            SET featured = ?,
+                featured_at = CASE WHEN ? = 1 THEN datetime('now') ELSE NULL END,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `),
         updateTrackCover: db.prepare(`
             UPDATE tracks SET cover_key = ?, updated_at = datetime('now') WHERE id = ?
         `),
@@ -289,6 +315,8 @@ export function createDb(dbPath) {
             UPDATE tracks
             SET status = 'rejected',
                 review_note = ?,
+                featured = 0,
+                featured_at = NULL,
                 updated_at = datetime('now')
             WHERE id = ?
         `),
@@ -351,6 +379,8 @@ export function createDb(dbPath) {
             coverUrl: row.cover_key ? `/api/tracks/${row.id}/cover?v=${encodeURIComponent(row.updated_at || "")}` : null,
             streamUrl: row.stream_key ? `/api/tracks/${row.id}/stream` : null,
             status: row.status,
+            featured: Boolean(row.featured),
+            featuredAt: row.featured_at || null,
             createdAt: row.created_at,
         };
 
@@ -673,6 +703,12 @@ export function createDb(dbPath) {
             return stmts.getTrackById.get(trackId);
         },
 
+        setTrackFeatured(trackId, featured) {
+            const flag = featured ? 1 : 0;
+            stmts.setTrackFeatured.run(flag, flag, trackId);
+            return stmts.getTrackById.get(trackId);
+        },
+
         resetTrackForRetry(trackId) {
             stmts.resetTrackForRetry.run(trackId);
             return stmts.getTrackById.get(trackId);
@@ -682,29 +718,96 @@ export function createDb(dbPath) {
             stmts.deleteTrack.run(trackId);
         },
 
-        listApprovedTracks({ userId = null, tag = "", q = "" } = {}) {
-            let rows = stmts.listApprovedTracks.all();
+        queryApprovedTracks({ userId = null, tags = [], years = [], q = "", featured = false, limit = null, offset = 0 } = {}) {
+            let baseRows = stmts.listApprovedTracks.all();
             if (userId !== null && userId !== undefined && userId !== "") {
                 const uid = Number(userId);
-                rows = rows.filter((r) => r.user_id === uid);
+                baseRows = baseRows.filter((r) => r.user_id === uid);
             }
-            if (tag) {
-                const targetTag = tag.trim().toLowerCase();
-                rows = rows.filter((r) => parseJsonSafe(r.tags_json, []).some((t) => String(t).toLowerCase() === targetTag));
+
+            const facetTagSet = new Set();
+            const facetYearSet = new Set();
+            for (const row of baseRows) {
+                for (const t of parseJsonSafe(row.tags_json, [])) {
+                    const clean = String(t || "").trim();
+                    if (clean) facetTagSet.add(clean);
+                }
+                const yr = Number(row.year);
+                if (Number.isInteger(yr) && yr >= 1900 && yr <= 2100) {
+                    facetYearSet.add(yr);
+                }
             }
+            const facets = {
+                totalApproved: baseRows.length,
+                tags: Array.from(facetTagSet).sort((a, b) => a.localeCompare(b)),
+                years: Array.from(facetYearSet).sort((a, b) => b - a),
+            };
+
+            let filtered = baseRows;
+            if (featured) {
+                filtered = filtered
+                    .filter((r) => Boolean(r.featured))
+                    .sort((a, b) => {
+                        const timeA = a.featured_at || a.created_at || "";
+                        const timeB = b.featured_at || b.created_at || "";
+                        if (timeB !== timeA) return timeB.localeCompare(timeA);
+                        return b.id - a.id;
+                    });
+            }
+
+            const normalizedTags = (Array.isArray(tags) ? tags : [])
+                .map((t) => String(t || "").trim().toLowerCase())
+                .filter(Boolean);
+            if (normalizedTags.length > 0) {
+                const tagTargetSet = new Set(normalizedTags);
+                filtered = filtered.filter((r) =>
+                    parseJsonSafe(r.tags_json, []).some((t) => tagTargetSet.has(String(t).trim().toLowerCase())),
+                );
+            }
+
+            const normalizedYears = (Array.isArray(years) ? years : [])
+                .map((y) => Number(y))
+                .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2100);
+            if (normalizedYears.length > 0) {
+                const yearSet = new Set(normalizedYears);
+                filtered = filtered.filter((r) => yearSet.has(Number(r.year)));
+            }
+
             if (q) {
-                const query = q.trim().toLowerCase();
-                rows = rows.filter((r) => {
-                    const tags = parseJsonSafe(r.tags_json, []).join(" ").toLowerCase();
-                    return (
-                        (r.title || "").toLowerCase().includes(query) ||
-                        (r.artist_name || "").toLowerCase().includes(query) ||
-                        (r.description || "").toLowerCase().includes(query) ||
-                        tags.includes(query)
-                    );
-                });
+                const query = String(q).trim().toLowerCase();
+                if (query) {
+                    filtered = filtered.filter((r) => {
+                        const rowTags = parseJsonSafe(r.tags_json, []).join(" ").toLowerCase();
+                        return (
+                            (r.title || "").toLowerCase().includes(query) ||
+                            (r.artist_name || "").toLowerCase().includes(query) ||
+                            (r.description || "").toLowerCase().includes(query) ||
+                            String(r.year || "").includes(query) ||
+                            rowTags.includes(query)
+                        );
+                    });
+                }
             }
-            return rows;
+
+            const total = filtered.length;
+            const safeOffset = Number.isInteger(offset) && offset > 0 ? offset : 0;
+            const hasLimit = Number.isInteger(limit) && limit > 0;
+            const rows = hasLimit ? filtered.slice(safeOffset, safeOffset + limit) : filtered.slice(safeOffset);
+            const nextOffset = safeOffset + rows.length;
+            const hasMore = hasLimit ? nextOffset < total : false;
+
+            return {
+                rows,
+                total,
+                hasMore,
+                nextOffset,
+                facets,
+            };
+        },
+
+        listApprovedTracks({ userId = null, tag = "", q = "" } = {}) {
+            const tags = tag ? [tag] : [];
+            return this.queryApprovedTracks({ userId, tags, q }).rows;
         },
 
         listUserTracks(userId) {
@@ -712,12 +815,18 @@ export function createDb(dbPath) {
         },
 
         listAdminTracks(status = "") {
-            const rows = status ? stmts.listAdminTracksByStatus.all(status) : stmts.listAdminTracksAll.all();
+            const rows =
+                status === "featured"
+                    ? stmts.listAdminFeaturedTracks.all()
+                    : status
+                      ? stmts.listAdminTracksByStatus.all(status)
+                      : stmts.listAdminTracksAll.all();
             const countRows = stmts.countTracksByStatus.all();
             const counts = {
                 processing: 0,
                 pending: 0,
                 approved: 0,
+                featured: stmts.countFeaturedTracks.get()?.count ?? 0,
                 rejected: 0,
                 failed: 0,
             };

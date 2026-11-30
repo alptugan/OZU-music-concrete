@@ -3,7 +3,7 @@ import path from "node:path";
 import { enqueueLoudnessBackfill, enqueueTrackProcessing } from "../audioPipeline.js";
 import { scanGDriveFolder, slugifyArtist } from "../gdriveFolder.js";
 
-const VALID_STATUSES = new Set(["processing", "pending", "approved", "rejected", "failed"]);
+const VALID_STATUSES = new Set(["processing", "pending", "approved", "featured", "rejected", "failed"]);
 
 function normalizeImportTags(rawTags) {
     const list = Array.isArray(rawTags)
@@ -73,6 +73,26 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
 
         const note = String(req.body?.note || "").trim().slice(0, 500);
         const updated = db.rejectTrack(trackId, note);
+        res.json({ track: db.formatTrack(updated, { includeAdminDetails: true }) });
+    });
+
+    router.patch("/tracks/:id/featured", (req, res) => {
+        const trackId = Number(req.params.id);
+        if (!Number.isInteger(trackId) || trackId <= 0) {
+            return res.status(400).json({ error: "Invalid track ID." });
+        }
+
+        const existing = db.getTrackById(trackId);
+        if (!existing) {
+            return res.status(404).json({ error: "Track not found." });
+        }
+
+        const nextFeatured = Boolean(req.body?.featured);
+        if (nextFeatured && existing.status !== "approved") {
+            return res.status(400).json({ error: "Only approved tracks can be featured." });
+        }
+
+        const updated = db.setTrackFeatured(trackId, nextFeatured);
         res.json({ track: db.formatTrack(updated, { includeAdminDetails: true }) });
     });
 

@@ -1,5 +1,5 @@
 const VALID_ADMIN_PANELS = new Set(["queue", "users", "tags"]);
-const VALID_ADMIN_STATUSES = new Set(["pending", "approved", "rejected", "processing", "failed"]);
+const VALID_ADMIN_STATUSES = new Set(["pending", "approved", "featured", "rejected", "processing", "failed"]);
 
 /**
  * Parse a location hash into normalized navigation state.
@@ -11,18 +11,22 @@ export function parseRouteHash(rawHash = "") {
         .trim();
 
     const baseState = {
-        view: "feed",
+        view: "featured",
         profileUserId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     };
 
-    if (!clean || clean === "feed") {
+    if (!clean || clean === "featured") {
         return baseState;
     }
 
     const parts = clean.split("/").filter(Boolean);
     const head = parts[0]?.toLowerCase();
+
+    if (head === "feed") {
+        return { ...baseState, view: "feed" };
+    }
 
     if (head === "profile" && parts[1]) {
         const uid = Number(parts[1]);
@@ -63,7 +67,7 @@ export function parseRouteHash(rawHash = "") {
  * Serialize navigation state into a canonical location hash string.
  */
 export function buildRouteHash({
-    view = "feed",
+    view = "featured",
     profileUserId = null,
     adminPanel = "queue",
     adminStatus = "pending",
@@ -80,10 +84,13 @@ export function buildRouteHash({
         return "#mine";
     }
 
-    const uid = Number(profileUserId);
-    if (Number.isInteger(uid) && uid > 0) {
-        return `#profile/${uid}`;
+    if (view === "feed") {
+        const uid = Number(profileUserId);
+        if (Number.isInteger(uid) && uid > 0) {
+            return `#profile/${uid}`;
+        }
+        return "#feed";
     }
 
-    return "#feed";
+    return "#featured";
 }

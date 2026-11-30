@@ -5,16 +5,47 @@ import { formatTime } from "./player.js";
 const DEFAULT_COVER = "covers/cover-default.png";
 
 /**
+ * Fetch paginated & filtered approved public tracks from the backend API.
+ */
+export async function fetchPublicTracksPage(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.userId) qs.set("userId", String(params.userId));
+    if (Array.isArray(params.tags) && params.tags.length > 0) {
+        qs.set("tags", params.tags.join(","));
+    } else if (params.tag) {
+        qs.set("tag", params.tag);
+    }
+    if (Array.isArray(params.years) && params.years.length > 0) {
+        qs.set("years", params.years.join(","));
+    } else if (params.year) {
+        qs.set("year", String(params.year));
+    }
+    if (params.q) qs.set("q", params.q);
+    if (params.featured) qs.set("featured", "1");
+    if (Number.isInteger(params.limit) && params.limit > 0) {
+        qs.set("limit", String(params.limit));
+    }
+    if (Number.isInteger(params.offset) && params.offset > 0) {
+        qs.set("offset", String(params.offset));
+    }
+
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const data = await apiGet(`/api/tracks${suffix}`);
+    return {
+        tracks: data.tracks || [],
+        total: data.total ?? (data.tracks || []).length,
+        hasMore: Boolean(data.hasMore),
+        nextOffset: data.nextOffset ?? (data.tracks || []).length,
+        facets: data.facets || { totalApproved: 0, tags: [], years: [] },
+    };
+}
+
+/**
  * Fetch approved public tracks from the backend API.
  */
 export async function fetchPublicTracks(params = {}) {
-    const qs = new URLSearchParams();
-    if (params.userId) qs.set("userId", String(params.userId));
-    if (params.tag) qs.set("tag", params.tag);
-    if (params.q) qs.set("q", params.q);
-    const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    const data = await apiGet(`/api/tracks${suffix}`);
-    return data.tracks || [];
+    const page = await fetchPublicTracksPage(params);
+    return page.tracks;
 }
 
 /**
@@ -33,17 +64,45 @@ export function extractAllTags(songs) {
 /**
  * Render tag filter buttons in the sidebar.
  */
-export function renderTagFilters(tags, container, onTagClick) {
+export function renderTagFilters(tags, container, onTagClick, activeTags = new Set()) {
     container.innerHTML = "";
+    const activeLower = new Set(Array.from(activeTags || []).map((t) => String(t).toLowerCase()));
     tags.forEach((tag) => {
+        const isActive = activeLower.has(String(tag).toLowerCase());
         const btn = document.createElement("button");
-        btn.className =
-            "tag-btn px-4 py-2 bg-white/5 hover:bg-white/10 text-white/70 text-xs font-bold rounded-md transition-all border border-white/10 uppercase tracking-wider cursor-pointer";
+        btn.type = "button";
+        btn.className = `tag-btn px-4 py-2 bg-white/5 hover:bg-white/10 text-white/70 text-xs font-bold rounded-md transition-all border border-white/10 uppercase tracking-wider cursor-pointer${
+            isActive ? " active" : ""
+        }`;
         btn.textContent = tag;
         btn.dataset.tag = tag;
         btn.addEventListener("click", () => {
             btn.classList.toggle("active");
             onTagClick(tag, btn.classList.contains("active"));
+        });
+        container.appendChild(btn);
+    });
+}
+
+/**
+ * Render year filter buttons in the sidebar.
+ */
+export function renderYearFilters(years, container, onYearClick, activeYears = new Set()) {
+    container.innerHTML = "";
+    const activeSet = new Set(Array.from(activeYears || []).map((y) => Number(y)));
+    years.forEach((year) => {
+        const yrNum = Number(year);
+        const isActive = activeSet.has(yrNum);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `tag-btn px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/70 text-xs font-bold font-mono tabular-nums rounded-md transition-all border border-white/10 cursor-pointer${
+            isActive ? " active" : ""
+        }`;
+        btn.textContent = String(yrNum);
+        btn.dataset.year = String(yrNum);
+        btn.addEventListener("click", () => {
+            btn.classList.toggle("active");
+            onYearClick(yrNum, btn.classList.contains("active"));
         });
         container.appendChild(btn);
     });

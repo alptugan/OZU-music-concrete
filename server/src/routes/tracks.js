@@ -88,12 +88,48 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
 
     router.get("/", (req, res) => {
         const userId = req.query.userId ? String(req.query.userId) : "";
-        const tag = req.query.tag ? String(req.query.tag) : "";
         const q = req.query.q ? String(req.query.q) : "";
+        const featured = req.query.featured === "1" || req.query.featured === "true";
 
-        const rows = db.listApprovedTracks({ userId, tag, q });
+        const rawTags = [
+            ...(req.query.tag ? String(req.query.tag).split(",") : []),
+            ...(req.query.tags ? String(req.query.tags).split(",") : []),
+        ]
+            .map((t) => t.trim())
+            .filter(Boolean);
+
+        const rawYears = [
+            ...(req.query.year ? String(req.query.year).split(",") : []),
+            ...(req.query.years ? String(req.query.years).split(",") : []),
+        ]
+            .map((y) => Number(y.trim()))
+            .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2100);
+
+        let limit = null;
+        if (req.query.limit !== undefined && req.query.limit !== "") {
+            const parsedLimit = Number.parseInt(String(req.query.limit), 10);
+            if (Number.isInteger(parsedLimit) && parsedLimit > 0) {
+                limit = Math.min(100, parsedLimit);
+            }
+        }
+        const parsedOffset = Number.parseInt(String(req.query.offset ?? "0"), 10);
+        const offset = Number.isInteger(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
+
+        const result = db.queryApprovedTracks({
+            userId,
+            tags: rawTags,
+            years: rawYears,
+            q,
+            featured,
+            limit,
+            offset,
+        });
         res.json({
-            tracks: rows.map((r) => db.formatTrack(r)),
+            tracks: result.rows.map((r) => db.formatTrack(r)),
+            total: result.total,
+            hasMore: result.hasMore,
+            nextOffset: result.nextOffset,
+            facets: result.facets,
         });
     });
 

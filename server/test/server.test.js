@@ -710,3 +710,154 @@ test("static asset fallback returns 404 no-store for missing assets and no-store
     assert.equal(missingLogoRes.status, 404);
     assert.doesNotMatch(missingLogoRes.headers.get("content-type") || "", /text\/html/i);
 });
+
+test("feed pagination, year facets filtering, and admin featured track curation", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-featured-test-"));
+    const sessionSecret = "test-session-secret-0123456789abcdef";
+
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret,
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["instructor@ozyegin.edu.tr"]),
+        frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const student = db.upsertOAuthUser({
+        googleSub: "sub-stud-f",
+        email: "student@ozu.edu.tr",
+        name: "Archive Student",
+        isAdmin: false,
+    });
+    const admin = db.upsertOAuthUser({
+        googleSub: "sub-admin-f",
+        email: "instructor@ozyegin.edu.tr",
+        name: "Instructor",
+        isAdmin: true,
+    });
+    const adminCookie = `${SESSION_COOKIE}=${createSessionToken(admin, sessionSecret)}`;
+
+    const t1 = db.createTrack({
+        userId: student.id,
+        artistName: "Archive Student",
+        title: "Old Field Piece",
+        year: 2020,
+        tags: ["Soundscape"],
+        createdAt: "2020-10-19 12:00:00",
+    });
+    db.markTrackProcessed(t1.id, {
+        originalKey: "originals/1.wav",
+        streamKey: "stream/1.mp3",
+        duration: 10,
+        peaks: [0.1, 0.5],
+        status: "approved",
+        lufsConfirmed: 1,
+    });
+
+    const t2 = db.createTrack({
+        userId: student.id,
+        artistName: "Archive Student",
+        title: "Recent Drone Piece",
+        year: 2026,
+        tags: ["Pure Tone"],
+        createdAt: "2026-05-01 12:00:00",
+    });
+    db.markTrackProcessed(t2.id, {
+        originalKey: "originals/2.wav",
+        streamKey: "stream/2.mp3",
+        duration: 12,
+        peaks: [0.2, 0.8],
+        status: "approved",
+        lufsConfirmed: 1,
+    });
+
+    const tPending = db.createTrack({
+        userId: student.id,
+        artistName: "Archive Student",
+        title: "Pending Track",
+        year: 2026,
+        tags: ["Acousmatic"],
+    });
+    db.markTrackProcessed(tPending.id, {
+        originalKey: "originals/3.wav",
+        streamKey: "stream/3.mp3",
+        duration: 8,
+        peaks: [0.1, 0.3],
+        status: "pending",
+        lufsConfirmed: 1,
+    });
+
+    // Pagination + facets
+    const page1 = await fetch(`${baseUrl}/api/tracks?limit=1&offset=0`).then((r) => r.json());
+    assert.equal(page1.tracks.length, 1);
+    assert.equal(page1.tracks[0].id, t2.id);
+    assert.equal(page1.total, 2);
+    assert.equal(page1.hasMore, true);
+    assert.equal(page1.nextOffset, 1);
+    assert.deepEqual(page1.facets.years, [2026, 2020]);
+    assert.deepEqual(page1.facets.tags, ["Pure Tone", "Soundscape"]);
+
+    const page2 = await fetch(`${baseUrl}/api/tracks?limit=1&offset=1`).then((r) => r.json());
+    assert.equal(page2.tracks.length, 1);
+    assert.equal(page2.tracks[0].id, t1.id);
+    assert.equal(page2.hasMore, false);
+
+    // Year filter
+    const year2020 = await fetch(`${baseUrl}/api/tracks?years=2020`).then((r) => r.json());
+    assert.equal(year2020.tracks.length, 1);
+    assert.equal(year2020.tracks[0].id, t1.id);
+
+    // Featuring a pending track is rejected
+    const badFeatureRes = await fetch(`${baseUrl}/api/admin/tracks/${tPending.id}/featured`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ featured: true }),
+    });
+    assert.equal(badFeatureRes.status, 400);
+
+    // Featuring an approved track succeeds and appears in featured feed & admin featured tab
+    const okFeatureRes = await fetch(`${baseUrl}/api/admin/tracks/${t1.id}/featured`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ featured: true }),
+    });
+    assert.equal(okFeatureRes.status, 200);
+    const okFeatureData = await okFeatureRes.json();
+    assert.equal(okFeatureData.track.featured, true);
+
+    const publicFeatured = await fetch(`${baseUrl}/api/tracks?featured=1`).then((r) => r.json());
+    assert.equal(publicFeatured.tracks.length, 1);
+    assert.equal(publicFeatured.tracks[0].id, t1.id);
+
+    const adminFeatured = await fetch(`${baseUrl}/api/admin/tracks?status=featured`, {
+        headers: { Cookie: adminCookie },
+    }).then((r) => r.json());
+    assert.equal(adminFeatured.counts.featured, 1);
+    assert.equal(adminFeatured.tracks.length, 1);
+    assert.equal(adminFeatured.tracks[0].id, t1.id);
+
+    // Rejecting a featured track clears featured flag
+    const rejectRes = await fetch(`${baseUrl}/api/admin/tracks/${t1.id}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ note: "Needs revision" }),
+    });
+    assert.equal(rejectRes.status, 200);
+    const afterReject = await fetch(`${baseUrl}/api/tracks?featured=1`).then((r) => r.json());
+    assert.equal(afterReject.tracks.length, 0);
+});

@@ -15,11 +15,13 @@
     <nav
         class="fixed top-0 w-full z-50 bg-background/80 backdrop-blur-xl border-b border-white/5 flex justify-between items-center px-4 md:px-12 py-4 gap-4">
         <div class="flex items-center gap-4 min-w-0">
-            <a href="/" data-nav="feed" class="text-lg md:text-xl font-black tracking-tight text-primary font-headline uppercase truncate">COD SONIC CHAMBER</a>
+            <a href="#featured" data-nav="featured" class="text-lg md:text-xl font-black tracking-tight text-primary font-headline uppercase truncate">COD SONIC CHAMBER</a>
         </div>
         <div class="hidden md:flex items-center gap-8">
+            <button id="nav-featured" type="button" data-nav="featured"
+                class="nav-link font-medium tracking-tight text-primary border-b-2 border-primary pb-1 cursor-pointer">Featured</button>
             <button id="nav-feed" type="button" data-nav="feed"
-                class="nav-link font-medium tracking-tight text-primary border-b-2 border-primary pb-1 cursor-pointer">Feed</button>
+                class="nav-link font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer">Feed</button>
             <button id="nav-my-tracks" type="button" data-nav="mine"
                 class="nav-link hidden font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer">My Tracks</button>
             <button id="nav-admin" type="button" data-nav="admin"
@@ -42,7 +44,8 @@
 
     <!-- Mobile sub-nav -->
     <div class="md:hidden fixed top-[65px] w-full z-40 bg-background/90 backdrop-blur-lg border-b border-white/5 px-4 py-2 flex items-center gap-4 text-xs font-bold uppercase tracking-wider overflow-x-auto">
-        <button type="button" data-nav="feed" class="mobile-nav-link text-primary cursor-pointer">Feed</button>
+        <button type="button" data-nav="featured" class="mobile-nav-link text-primary cursor-pointer">Featured</button>
+        <button type="button" data-nav="feed" class="mobile-nav-link text-white/60 cursor-pointer">Feed</button>
         <button id="mobile-my-tracks" type="button" data-nav="mine" class="mobile-nav-link hidden text-white/60 cursor-pointer">My Tracks</button>
         <button id="mobile-admin" type="button" data-nav="admin" class="mobile-nav-link hidden text-white/60 cursor-pointer">Admin</button>
         <a href="/about.html" class="text-white/60">About</a>
@@ -50,8 +53,50 @@
 
     <!-- Main Content -->
     <main class="pt-28 md:pt-32 pb-20 px-4 sm:px-6 lg:px-10 xl:px-12 max-w-[1600px] mx-auto">
+        <!-- FEATURED SHOWCASE VIEW -->
+        <section id="featured-section" class="max-w-5xl">
+            <header class="mb-10 md:mb-12 flex flex-col md:flex-row md:items-end justify-between gap-6">
+                <div>
+                    <span class="font-label text-primary font-bold tracking-widest uppercase text-xs mb-3 block">Curated Showcase</span>
+                    <h1 class="font-headline text-[clamp(2rem,4vw+1rem,3.75rem)] font-black tracking-tighter mb-4 text-white uppercase text-balance leading-[1.02]">
+                        Featured Works</h1>
+                    <p class="text-on-surface-variant max-w-2xl text-base sm:text-lg leading-relaxed">Selected compositions, field recordings, and electroacoustic studies curated from Özyeğin University's COD sound archive.</p>
+                </div>
+                <button type="button" data-nav="feed"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white cursor-pointer flex-shrink-0">
+                    <span>Browse Full Archive</span>
+                    <span class="material-symbols-outlined text-base text-primary">arrow_forward</span>
+                </button>
+            </header>
+
+            <div id="featured-track-list" class="flex flex-col gap-5"></div>
+
+            <div id="featured-loading" class="text-center py-20">
+                <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
+                <p class="text-on-surface-variant mt-4">Loading featured selections...</p>
+            </div>
+
+            <div id="featured-empty" class="hidden text-center py-20 bg-surface-container-low rounded-xl border border-white/5 px-6">
+                <span class="material-symbols-outlined text-4xl text-on-surface-variant">star</span>
+                <p class="text-on-surface-variant mt-4">No featured works selected yet.</p>
+                <button type="button" data-nav="feed"
+                    class="mt-5 inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer">
+                    <span>Browse Full Archive</span>
+                    <span class="material-symbols-outlined text-base">arrow_forward</span>
+                </button>
+            </div>
+
+            <div id="featured-footer-cta" class="hidden mt-10 flex flex-col items-center gap-2">
+                <button type="button" data-nav="feed"
+                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white cursor-pointer">
+                    <span id="featured-cta-label">Explore All Tracks in Feed</span>
+                    <span class="material-symbols-outlined text-base text-primary">arrow_forward</span>
+                </button>
+            </div>
+        </section>
+
         <!-- FEED / PROFILE VIEW -->
-        <section id="feed-section">
+        <section id="feed-section" class="hidden">
             <header id="feed-header" class="mb-10 md:mb-12">
                 <span class="font-label text-primary font-bold tracking-widest uppercase text-xs mb-3 block">Curated Sound Archive</span>
                 <h1 class="font-headline text-[clamp(2rem,4vw+1rem,3.75rem)] font-black tracking-tighter mb-4 text-white uppercase text-balance leading-[1.02]">
@@ -95,7 +140,16 @@
 
                     <div id="song-list-no-results" class="hidden text-center py-20">
                         <span class="material-symbols-outlined text-4xl text-on-surface-variant">search_off</span>
-                        <p class="text-on-surface-variant mt-4">No songs match your search.</p>
+                        <p class="text-on-surface-variant mt-4">No songs match your search or filter selection.</p>
+                    </div>
+
+                    <div id="feed-load-more-wrap" class="hidden mt-8 flex flex-col items-center gap-3">
+                        <p id="feed-load-status" class="text-xs font-mono text-white/50 tabular-nums"></p>
+                        <button id="feed-load-more-btn" type="button"
+                            class="px-5 py-2.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white cursor-pointer">
+                            Load More Tracks
+                        </button>
+                        <div id="feed-scroll-sentinel" class="h-4 w-full" aria-hidden="true"></div>
                     </div>
                 </div>
 
@@ -112,6 +166,17 @@
                                 class="w-full bg-surface-container-highest border-none rounded-md px-4 py-3 text-sm focus:ring-2 focus:ring-primary transition-all placeholder:text-white/20 text-white outline-none"
                                 placeholder="Search by title, artist, or tag..." type="text" />
                         </div>
+                    </section>
+
+                    <section id="year-filter-section" class="hidden bg-surface-container p-5 sm:p-6 rounded-xl border border-white/5">
+                        <div class="flex items-center justify-between gap-2 mb-4">
+                            <h3 class="font-headline text-xs font-bold uppercase tracking-widest text-white/40">Year</h3>
+                            <button id="clear-year-filter-btn" type="button"
+                                class="hidden text-[10px] font-bold uppercase tracking-wider text-primary hover:underline cursor-pointer">
+                                Clear
+                            </button>
+                        </div>
+                        <div id="year-filters" class="flex flex-wrap gap-2"></div>
                     </section>
 
                     <section class="bg-surface-container p-5 sm:p-6 rounded-xl border border-white/5">
