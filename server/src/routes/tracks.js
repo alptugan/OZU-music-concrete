@@ -350,8 +350,25 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 db.setTrackCover(trackId, coverKey);
             }
 
-            const updated = db.updateTrackMeta(trackId, { title, description, year, tags, artistName });
+            db.updateTrackMeta(trackId, { title, description, year, tags, artistName });
             db.ensureTagsExist(tags);
+
+            if (isAdmin && req.body?.featured !== undefined) {
+                const rawFeatured = req.body.featured;
+                const nextFeatured =
+                    rawFeatured === true || rawFeatured === "true" || rawFeatured === "1" || rawFeatured === 1;
+                if (nextFeatured) {
+                    if (!existing.stream_key || existing.status === "processing" || existing.status === "failed") {
+                        return res.status(400).json({ error: "Track audio must finish processing before featuring." });
+                    }
+                    if (existing.status !== "approved") {
+                        db.approveTrack(trackId);
+                    }
+                }
+                db.setTrackFeatured(trackId, nextFeatured);
+            }
+
+            const updated = db.getTrackById(trackId);
             res.json({
                 track: db.formatTrack(updated, {
                     includeOwnerDetails: true,

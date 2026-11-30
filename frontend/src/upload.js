@@ -51,6 +51,9 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const coverInput = document.getElementById("track-cover-input");
     const adminPublishWrap = document.getElementById("admin-publish-wrap");
     const adminPublishCheckbox = document.getElementById("track-publish-immediately");
+    const adminFeaturedWrap = document.getElementById("admin-featured-wrap");
+    const adminFeaturedCheckbox = document.getElementById("track-featured-checkbox");
+    const adminFeaturedHint = document.getElementById("admin-featured-hint");
 
     const progressWrap = document.getElementById("upload-progress-wrap");
     const progressBar = document.getElementById("upload-progress-bar");
@@ -61,6 +64,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
 
     let mode = "create"; // "create" | "edit"
     let editingTrackId = null;
+    let editingTrackMeta = null;
     let sourceType = "file"; // "file" | "gdrive"
     let measuredClientLufs = null;
     let availableTags = [...DEFAULT_TAGS];
@@ -336,6 +340,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     function openCreate() {
         mode = "create";
         editingTrackId = null;
+        editingTrackMeta = null;
         measuredClientLufs = null;
         pendingConfirmTrackId = null;
         form?.reset();
@@ -353,6 +358,11 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         const user = getUser?.();
         const isAdmin = user?.role === "admin";
         adminPublishWrap?.classList.toggle("hidden", !isAdmin);
+        adminFeaturedWrap?.classList.add("hidden");
+        if (adminFeaturedCheckbox) {
+            adminFeaturedCheckbox.checked = false;
+            adminFeaturedCheckbox.disabled = false;
+        }
         pseudoTitleBtn?.classList.toggle("hidden", !isAdmin);
         if (adminPublishCheckbox) adminPublishCheckbox.checked = false;
 
@@ -362,6 +372,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     function openEdit(track) {
         mode = "edit";
         editingTrackId = track.id;
+        editingTrackMeta = track;
         measuredClientLufs = null;
         pendingConfirmTrackId = null;
         form?.reset();
@@ -374,7 +385,24 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         filePanel?.classList.add("hidden");
         gdrivePanel?.classList.add("hidden");
         adminPublishWrap?.classList.add("hidden");
-        pseudoTitleBtn?.classList.toggle("hidden", getUser?.()?.role !== "admin");
+
+        const isAdmin = getUser?.()?.role === "admin";
+        pseudoTitleBtn?.classList.toggle("hidden", !isAdmin);
+        adminFeaturedWrap?.classList.toggle("hidden", !isAdmin);
+        if (adminFeaturedCheckbox) {
+            const canFeature = Boolean(track.streamUrl) && track.status !== "processing" && track.status !== "failed";
+            adminFeaturedCheckbox.checked = Boolean(track.featured);
+            adminFeaturedCheckbox.disabled = !canFeature;
+            if (adminFeaturedHint) {
+                if (!canFeature) {
+                    adminFeaturedHint.textContent = "Audio must finish processing before featuring.";
+                } else if (track.status !== "approved") {
+                    adminFeaturedHint.textContent = "Enabling Featured will also approve and publish this track.";
+                } else {
+                    adminFeaturedHint.textContent = "Highlight this track on the Featured showcase page.";
+                }
+            }
+        }
 
         titleInput.value = track.title || "";
         yearInput.value = track.year || new Date().getFullYear();
@@ -406,9 +434,26 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                     formData.append("cover", coverInput.files[0]);
                 }
 
+                const isAdmin = getUser?.()?.role === "admin";
+                const canSubmitFeatured =
+                    isAdmin &&
+                    adminFeaturedCheckbox &&
+                    !adminFeaturedWrap?.classList.contains("hidden") &&
+                    !adminFeaturedCheckbox.disabled;
+                if (canSubmitFeatured) {
+                    formData.append("featured", adminFeaturedCheckbox.checked ? "true" : "false");
+                }
+
                 const res = await apiPatch(`/api/tracks/${editingTrackId}`, formData);
                 dialog.close();
-                showToast("Track updated.", "success");
+                const autoApprovedFeatured =
+                    editingTrackMeta?.status !== "approved" &&
+                    Boolean(res?.track?.featured) &&
+                    res?.track?.status === "approved";
+                showToast(
+                    autoApprovedFeatured ? "Track updated, approved, and added to Featured." : "Track updated.",
+                    "success",
+                );
                 onTrackSaved?.({ action: "edit", track: res?.track || null });
                 return;
             }

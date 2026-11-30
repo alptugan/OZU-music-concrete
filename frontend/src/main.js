@@ -609,6 +609,9 @@ async function init() {
         // Clear players and inactive list DOMs so duplicate element IDs never coexist across views
         resetFeedObservers();
         destroyAllPlayers();
+        if (view !== "admin") {
+            adminView?.resetMiniPlayer?.();
+        }
         if (view !== "featured" && featuredListEl) featuredListEl.innerHTML = "";
         if (view !== "feed" && songListEl) songListEl.innerHTML = "";
         const myListEl = document.getElementById("my-tracks-list");
@@ -650,6 +653,10 @@ async function init() {
                     return;
                 }
                 if (currentView === "featured") {
+                    if (!payload.track.featured) {
+                        await loadFeatured();
+                        return;
+                    }
                     const idx = featuredSongs.findIndex((t) => t.id === payload.track.id);
                     const featuredCard = featuredListEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
                     if (idx !== -1 && featuredCard) {

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="185 75 430 290" role="img" aria-label="CODSONIC Mark">
+  <defs>
+    <filter id="softGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 0.45 0" result="softBlur" />
+      <feMerge>
+        <feMergeNode in="softBlur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <linearGradient id="bracketGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="50%" stop-color="#D4D8DC" />
+      <stop offset="100%" stop-color="#8C9298" />
+    </linearGradient>
+
+    <linearGradient id="frontWaveGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="55%" stop-color="#E2E6EA" />
+      <stop offset="100%" stop-color="#A6ACB2" />
+    </linearGradient>
+
+    <linearGradient id="backWaveGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9BA0A6" />
+      <stop offset="100%" stop-color="#52575C" />
+    </linearGradient>
+  </defs>
+
+  <g filter="url(#softGlow)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 315 130 L 215 230 L 315 330" stroke="url(#bracketGrad)" stroke-width="22" />
+    <path d="M 485 130 L 585 230 L 485 330" stroke="url(#bracketGrad)" stroke-width="22" />
+
+    <path d="M 265 230
+             C 295 230, 312 232, 324 265
+             C 336 298, 348 298, 358 250
+             C 368 202, 378 202, 386 280
+             C 394 358, 408 358, 418 275
+             C 428 192, 444 162, 458 162
+             C 472 162, 480 225, 490 258
+             C 500 290, 512 230, 540 230" stroke="url(#backWaveGrad)" stroke-width="11" opacity="0.85" />
+
+    <path d="M 265 230
+             C 295 230, 312 225, 322 195
+             C 332 165, 344 165, 352 210
+             C 360 255, 370 265, 378 210
+             C 386 155, 394 100, 402 100
+             C 410 100, 418 195, 426 260
+             C 434 310, 444 305, 452 250
+             C 460 195, 470 195, 478 245
+             C 486 290, 496 290, 506 255
+             C 514 232, 522 230, 540 230" stroke="url(#frontWaveGrad)" stroke-width="12" />
+  </g>
+</svg>

@@ -545,7 +545,7 @@ function showError(songId, message, container) {
     container.style.opacity = "0.5";
 }
 
-function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl, initialPeaks = null) {
+function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl, initialPeaks = null, height = 80) {
     const opts = {
         container,
         waveColor: waveGradient,
@@ -553,7 +553,7 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
         barWidth: 2,
         barGap: 1,
         barRadius: 2,
-        height: 80,
+        height,
         cursorWidth: 0,
         dragToSeek: true,
         normalize: false,
@@ -592,7 +592,7 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
  * Initialize a WaveSurfer player for a song.
  * Uses precomputed peaks + HTML5 <audio> streaming for instant playback without full-file download.
  */
-export function initPlayer(song, waveformSelector) {
+export function initPlayer(song, waveformSelector, { height = 80 } = {}) {
     const container = document.querySelector(waveformSelector);
     if (!container) return null;
 
@@ -605,7 +605,7 @@ export function initPlayer(song, waveformSelector) {
 
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
-    const { waveGradient, progressGradient } = createGradients(ctx, 150);
+    const { waveGradient, progressGradient } = createGradients(ctx, Math.round(height * 1.8));
 
     const hasPrecomputedPeaks = Array.isArray(song.peaks) && song.peaks.length > 0;
     const initialPeaks = hasPrecomputedPeaks
@@ -632,6 +632,7 @@ export function initPlayer(song, waveformSelector) {
         song,
         hasPrecomputedPeaks ? audio : undefined,
         initialPeaks,
+        height,
     );
     if (!hasPrecomputedPeaks) {
         delete baseOpts.media;

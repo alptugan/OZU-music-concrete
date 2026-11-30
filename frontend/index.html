@@ -5,6 +5,7 @@
     <meta charset="utf-8" />
     <meta content="width=device-width, initial-scale=1.0" name="viewport" />
     <title>COD SONIC CHAMBER</title>
+    <link rel="icon" type="image/svg+xml" href="/logos/codsonic-favicon.svg" />
     <link
         href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
         rel="stylesheet" />
@@ -15,7 +16,10 @@
     <nav
         class="fixed top-0 w-full z-50 bg-background/80 backdrop-blur-xl border-b border-white/5 flex justify-between items-center px-4 md:px-12 py-4 gap-4">
         <div class="flex items-center gap-4 min-w-0">
-            <a href="#featured" data-nav="featured" class="text-lg md:text-xl font-black tracking-tight text-primary font-headline uppercase truncate">COD SONIC CHAMBER</a>
+            <a href="#featured" data-nav="featured" class="inline-flex items-center gap-2.5 min-w-0">
+                <img src="/logos/codsonic-mark.svg" alt="" aria-hidden="true" class="brand-logo-mark h-7 md:h-8 w-auto flex-shrink-0" />
+                <span class="text-lg md:text-xl font-black tracking-tight text-primary font-headline uppercase truncate">COD SONIC CHAMBER</span>
+            </a>
         </div>
         <div class="hidden md:flex items-center gap-8">
             <button id="nav-featured" type="button" data-nav="featured"
@@ -355,6 +359,7 @@
                         </button>
                     </div>
                 </div>
+                <div id="admin-users-mini-player" class="hidden sticky top-20 z-30 mb-5"></div>
                 <div id="admin-users-list" class="flex flex-col gap-3"></div>
                 <div id="admin-users-empty" class="hidden text-center py-16 bg-surface-container-low rounded-lg border border-white/5">
                     <span class="material-symbols-outlined text-4xl text-on-surface-variant">group</span>
@@ -487,6 +492,24 @@
                     <input id="track-publish-immediately" type="checkbox" class="accent-primary" />
                     <span>Publish immediately (skip approval queue)</span>
                 </label>
+
+                <div id="admin-featured-wrap" class="hidden">
+                    <label for="track-featured-checkbox"
+                        class="flex items-center justify-between gap-4 p-3 rounded-lg bg-white/5 border border-white/10 cursor-pointer hover:border-primary/35 transition-colors">
+                        <div class="flex items-start gap-2.5 min-w-0">
+                            <span class="material-symbols-outlined text-base text-primary mt-0.5" style="font-variation-settings: 'FILL' 1;">star</span>
+                            <div class="min-w-0">
+                                <span class="block text-xs font-bold uppercase tracking-wider text-white">Featured in Showcase</span>
+                                <span id="admin-featured-hint" class="block text-[11px] text-white/55 mt-0.5">Highlight this track on the Featured showcase page.</span>
+                            </div>
+                        </div>
+                        <span class="relative inline-flex items-center flex-shrink-0">
+                            <input id="track-featured-checkbox" type="checkbox" class="peer sr-only" />
+                            <span class="w-10 h-5 rounded-full bg-white/15 border border-white/15 peer-checked:bg-primary peer-checked:border-primary peer-disabled:opacity-40 transition-colors"></span>
+                            <span class="absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white peer-checked:translate-x-5 peer-checked:bg-black transition-transform"></span>
+                        </span>
+                    </label>
+                </div>
             </div>
 
             <div id="upload-lufs-gate" class="hidden"></div>

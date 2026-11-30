@@ -1,6 +1,16 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from "./api.js";
 import { showToast } from "./auth.js";
-import { destroyAllPlayers, formatTime, initPlayer, setSpectrogramScale, toggleLufsNormalization, togglePlay, toggleSpectrogram } from "./player.js";
+import { computeLufsAdjustment } from "./loudness.js";
+import {
+    destroyAllPlayers,
+    formatTime,
+    getPlayer,
+    initPlayer,
+    setSpectrogramScale,
+    toggleLufsNormalization,
+    togglePlay,
+    toggleSpectrogram,
+} from "./player.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
 import { escapeHtml, renderSongCard, updateSongCardMeta } from "./songRenderer.js";
 
@@ -44,6 +54,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     const usersSearchInput = document.getElementById("admin-users-search");
     const usersSortSelect = document.getElementById("admin-users-sort");
     const usersFilterTabs = document.getElementById("admin-users-filter-tabs");
+    const usersMiniPlayerEl = document.getElementById("admin-users-mini-player");
     const usersListEl = document.getElementById("admin-users-list");
     const usersEmptyEl = document.getElementById("admin-users-empty");
     const addUserBtn = document.getElementById("admin-add-user-btn");
@@ -95,6 +106,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     let lastScannedPayload = null;
     let lastPreviewItems = [];
     let processingPollTimer = null;
+    let miniPlayerTrack = null;
     const expandedUsers = new Set();
     const userTracksCache = new Map();
 
@@ -470,10 +482,13 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
 
         if (activePanel === "queue") {
+            closeUsersMiniPlayer();
             return loadQueue();
         } else {
             stopProcessingPoll();
-            destroyAllPlayers();
+            if (activePanel !== "users") {
+                closeUsersMiniPlayer();
+            }
             if (activePanel === "users") return loadUsers();
             if (activePanel === "tags") return loadTags();
         }
@@ -617,6 +632,161 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
     }
 
+    function updateUserTrackRowPlayStates() {
+        if (!usersListEl) return;
+        const activeId = miniPlayerTrack?.id || null;
+        const activePlayer = activeId ? getPlayer(activeId) : null;
+        const isPlaying = Boolean(activePlayer?.ws?.isPlaying?.());
+
+        usersListEl.querySelectorAll("[data-user-track-row]").forEach((row) => {
+            const id = Number(row.dataset.userTrackRow);
+            const isCurrent = id === activeId;
+            row.classList.toggle("bg-primary/10", isCurrent);
+
+            const playBtn = row.querySelector("[data-user-track-play]");
+            const iconEl = playBtn?.querySelector(".material-symbols-outlined");
+            if (iconEl) {
+                iconEl.textContent = isCurrent && isPlaying ? "pause" : "play_arrow";
+            }
+            if (playBtn) {
+                playBtn.classList.toggle("bg-primary", isCurrent);
+                playBtn.classList.toggle("text-black", isCurrent);
+                playBtn.classList.toggle("border-primary", isCurrent);
+                playBtn.classList.toggle("bg-white/5", !isCurrent);
+                playBtn.classList.toggle("text-white/80", !isCurrent);
+                playBtn.classList.toggle("border-white/10", !isCurrent);
+            }
+        });
+    }
+
+    function closeUsersMiniPlayer() {
+        destroyAllPlayers();
+        miniPlayerTrack = null;
+        if (usersMiniPlayerEl) {
+            usersMiniPlayerEl.innerHTML = "";
+            usersMiniPlayerEl.classList.add("hidden");
+        }
+        updateUserTrackRowPlayStates();
+    }
+
+    function playUserDrawerTrack(track) {
+        if (!track || !track.streamUrl || track.status === "processing" || track.status === "failed") {
+            return;
+        }
+        if (miniPlayerTrack?.id === track.id && getPlayer(track.id)) {
+            togglePlay(track.id);
+            updateUserTrackRowPlayStates();
+            return;
+        }
+
+        destroyAllPlayers();
+        miniPlayerTrack = track;
+        if (!usersMiniPlayerEl) return;
+
+        const dur = Number.isFinite(track.duration) && track.duration > 0 ? formatTime(track.duration) : "0:00";
+        const hasLufs = typeof track.lufs === "number" && Number.isFinite(track.lufs);
+        const lufsWarn = hasLufs && (track.lufs < -16.0 || track.lufs > -13.5);
+        const initialLufsAdj = computeLufsAdjustment({
+            lufsIntegrated: track.lufs,
+            truePeakDb: track.truePeak,
+        });
+        const lufsBadgeHtml = hasLufs
+            ? `<span class="inline-flex items-center gap-1 h-7 px-2 rounded bg-surface-container-highest border ${
+                  lufsWarn ? "border-amber-500/40 text-amber-300" : "border-white/10 text-white/70"
+              } text-[11px] font-mono tabular-nums whitespace-nowrap">${
+                  lufsWarn ? '<span class="material-symbols-outlined text-[13px] text-amber-400">warning</span>' : ""
+              }<span>${track.lufs.toFixed(1)} LUFS</span></span>`
+            : "";
+
+        const featuredStarHtml = track.featured
+            ? `<span data-mini-featured-star class="material-symbols-outlined text-sm text-primary flex-shrink-0" style="font-variation-settings: 'FILL' 1;" title="Featured in Showcase">star</span>`
+            : `<span data-mini-featured-star class="material-symbols-outlined text-sm text-primary hidden flex-shrink-0" style="font-variation-settings: 'FILL' 1;" title="Featured in Showcase">star</span>`;
+
+        usersMiniPlayerEl.classList.remove("hidden");
+        usersMiniPlayerEl.innerHTML = `
+            <div class="song-card admin-mini-player bg-surface-container border border-primary/35 rounded-xl p-3.5 sm:p-4 shadow-2xl" data-song-id="${track.id}">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <button type="button" data-play-id="${track.id}"
+                            class="song-play-btn w-9 h-9 rounded-full bg-primary text-black border border-primary flex items-center justify-center hover:brightness-110 transition-all active:scale-95 cursor-pointer flex-shrink-0"
+                            aria-label="Play ${escapeHtml(track.title)}">
+                            <span class="material-symbols-outlined text-xl" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                ${featuredStarHtml}
+                                <span data-mini-title class="font-headline font-bold text-sm sm:text-base text-white truncate">${escapeHtml(track.title)}</span>
+                                <span data-mini-year class="text-[11px] font-mono text-white/50 flex-shrink-0${track.year ? "" : " hidden"}">${track.year ? escapeHtml(String(track.year)) : ""}</span>
+                            </div>
+                            <p class="text-xs text-white/55 truncate">${escapeHtml(track.artist || "")}</p>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+                        ${lufsBadgeHtml}
+                        <button type="button" data-lufs-toggle="${track.id}" aria-pressed="true"
+                            class="lufs-toggle-btn active inline-flex items-center gap-1 h-7 px-2 rounded border text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                            aria-label="Toggle LUFS loudness adjustment">
+                            <span class="material-symbols-outlined text-[14px] leading-none">tune</span>
+                            <span class="lufs-label text-[10px] uppercase font-bold tracking-wider">LUFS</span>
+                            <span class="lufs-gain-readout text-[10px] font-mono tabular-nums">${escapeHtml(initialLufsAdj.label)}</span>
+                        </button>
+                        <span class="text-xs font-mono tabular-nums text-white/70 whitespace-nowrap px-1">
+                            <span id="time-${track.id}">0:00</span>
+                            <span class="text-white/25">/</span>
+                            <span id="duration-${track.id}">${dur}</span>
+                        </span>
+                        <button type="button" data-mini-edit="${track.id}"
+                            class="inline-flex items-center gap-1 h-7 px-2.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white/80 cursor-pointer">
+                            <span class="material-symbols-outlined text-xs">edit</span>
+                            <span>Edit</span>
+                        </button>
+                        <button type="button" data-mini-close aria-label="Close mini player" title="Close player"
+                            class="w-7 h-7 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 hover:text-white inline-flex items-center justify-center cursor-pointer">
+                            <span class="material-symbols-outlined text-sm">close</span>
+                        </button>
+                    </div>
+                </div>
+                <div id="waveform-${track.id}" class="waveform-container">
+                    <div class="hover-overlay"></div>
+                </div>
+                <div id="error-${track.id}" class="hidden text-red-400 text-xs mt-1.5"></div>
+            </div>
+        `;
+
+        const ws = initPlayer(track, `#admin-users-mini-player #waveform-${track.id}`, { height: 48 });
+        if (ws) {
+            ws.on("play", updateUserTrackRowPlayStates);
+            ws.on("pause", updateUserTrackRowPlayStates);
+            ws.on("finish", updateUserTrackRowPlayStates);
+            togglePlay(track.id);
+        }
+        updateUserTrackRowPlayStates();
+    }
+
+    usersMiniPlayerEl?.addEventListener("click", (e) => {
+        const playBtn = e.target.closest("[data-play-id]");
+        if (playBtn) {
+            togglePlay(Number(playBtn.dataset.playId));
+            updateUserTrackRowPlayStates();
+            return;
+        }
+        const lufsBtn = e.target.closest("[data-lufs-toggle]");
+        if (lufsBtn) {
+            toggleLufsNormalization(Number(lufsBtn.dataset.lufsToggle));
+            return;
+        }
+        const editBtn = e.target.closest("[data-mini-edit]");
+        if (editBtn) {
+            if (miniPlayerTrack && Number(editBtn.dataset.miniEdit) === miniPlayerTrack.id) {
+                onEditTrack?.(miniPlayerTrack);
+            }
+            return;
+        }
+        if (e.target.closest("[data-mini-close]")) {
+            closeUsersMiniPlayer();
+        }
+    });
+
     function renderUserTracksDrawer(drawerEl, tracks) {
         if (!tracks || tracks.length === 0) {
             drawerEl.innerHTML = `<p class="text-xs text-white/50 py-2">No uploaded tracks for this user.</p>`;
@@ -625,6 +795,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         const rowsHtml = tracks
             .map((t) => {
                 const dur = Number.isFinite(t.duration) && t.duration > 0 ? formatTime(t.duration) : "—";
+                const canPlay = Boolean(t.streamUrl) && t.status !== "processing" && t.status !== "failed";
                 const hasLufs = typeof t.lufs === "number" && Number.isFinite(t.lufs);
                 const lufsWarn = hasLufs && (t.lufs < -16.0 || t.lufs > -13.5);
                 const lufsCell = hasLufs
@@ -633,9 +804,31 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                       }${t.lufs.toFixed(1)} LUFS</span>`
                     : `<span class="text-white/30">—</span>`;
 
+                const playCellBtn = canPlay
+                    ? `<button type="button" data-user-track-play="${t.id}" data-track-owner="${t.userId}" aria-label="Play ${escapeHtml(t.title)}"
+                           class="w-6 h-6 rounded-full bg-white/5 border border-white/10 text-white/80 hover:border-primary/50 inline-flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors">
+                           <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+                       </button>`
+                    : `<span class="w-6 h-6 rounded-full bg-white/5 border border-white/5 text-white/25 inline-flex items-center justify-center flex-shrink-0">
+                           <span class="material-symbols-outlined text-sm">hourglass_empty</span>
+                       </span>`;
+
+                const starHtml = t.featured
+                    ? `<span class="material-symbols-outlined text-xs text-primary flex-shrink-0" style="font-variation-settings: 'FILL' 1;" title="Featured in Showcase">star</span>`
+                    : "";
+
                 return `
-                    <tr class="border-t border-white/5 text-xs">
-                        <td class="py-2 pr-3 font-medium text-white">${escapeHtml(t.title)}</td>
+                    <tr ${canPlay ? `data-user-track-row="${t.id}" data-track-owner="${t.userId}"` : ""}
+                        class="border-t border-white/5 text-xs transition-colors ${
+                            canPlay ? "hover:bg-white/[0.04] cursor-pointer" : "opacity-75"
+                        }">
+                        <td class="py-2 pr-3 font-medium text-white">
+                            <div class="flex items-center gap-2 min-w-0">
+                                ${playCellBtn}
+                                ${starHtml}
+                                <span class="truncate">${escapeHtml(t.title)}</span>
+                            </div>
+                        </td>
                         <td class="py-2 pr-3 font-mono text-white/60">${t.year ?? "—"}</td>
                         <td class="py-2 pr-3"><span class="status-badge status-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></td>
                         <td class="py-2 pr-3 font-mono text-white/60">${dur}</td>
@@ -670,6 +863,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                 </table>
             </div>
         `;
+        updateUserTrackRowPlayStates();
     }
 
     function renderUsersList() {
@@ -883,6 +1077,17 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             const tracks = userTracksCache.get(ownerId) || [];
             const target = tracks.find((t) => t.id === trackId);
             if (target) onEditTrack?.(target);
+            return;
+        }
+
+        const trackPlayTarget = e.target.closest("[data-user-track-play], [data-user-track-row]");
+        if (trackPlayTarget) {
+            e.stopPropagation();
+            const trackId = Number(trackPlayTarget.dataset.userTrackPlay || trackPlayTarget.dataset.userTrackRow);
+            const ownerId = Number(trackPlayTarget.dataset.trackOwner);
+            const tracks = userTracksCache.get(ownerId) || [];
+            const target = tracks.find((t) => t.id === trackId);
+            if (target) playUserDrawerTrack(target);
             return;
         }
 
@@ -1117,6 +1322,9 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     async function load() {
         userTracksCache.clear();
+        if (activePanel !== "users") {
+            closeUsersMiniPlayer();
+        }
         applyPanelUi(activePanel);
         await Promise.all([loadUsers(), loadTags()]);
         if (activePanel === "queue") {
@@ -1126,16 +1334,88 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     function updateTrackInPlace(updatedTrack) {
         if (!updatedTrack?.id) return false;
+
+        if (activePanel === "users") {
+            let previousStatus = null;
+            let ownerId = updatedTrack.userId || null;
+            userTracksCache.forEach((tracks, uid) => {
+                const idx = tracks.findIndex((t) => t.id === updatedTrack.id);
+                if (idx !== -1) {
+                    previousStatus = tracks[idx].status;
+                    tracks[idx] = { ...tracks[idx], ...updatedTrack };
+                    ownerId = uid;
+                }
+            });
+
+            if (miniPlayerTrack?.id === updatedTrack.id) {
+                miniPlayerTrack = { ...miniPlayerTrack, ...updatedTrack };
+                const miniCard = usersMiniPlayerEl?.querySelector(`.song-card[data-song-id="${updatedTrack.id}"]`);
+                if (miniCard) {
+                    const titleEl = miniCard.querySelector("[data-mini-title]");
+                    if (titleEl) titleEl.textContent = miniPlayerTrack.title || "";
+                    const starEl = miniCard.querySelector("[data-mini-featured-star]");
+                    if (starEl) starEl.classList.toggle("hidden", !miniPlayerTrack.featured);
+                    const yearEl = miniCard.querySelector("[data-mini-year]");
+                    if (yearEl) {
+                        yearEl.textContent = miniPlayerTrack.year ? String(miniPlayerTrack.year) : "";
+                        yearEl.classList.toggle("hidden", !miniPlayerTrack.year);
+                    }
+                }
+            }
+
+            if (ownerId && userTracksCache.has(ownerId)) {
+                const drawer = usersListEl?.querySelector(`#user-tracks-drawer-${ownerId}`);
+                if (drawer) {
+                    renderUserTracksDrawer(drawer, userTracksCache.get(ownerId));
+                }
+            }
+
+            if (previousStatus && previousStatus !== updatedTrack.status) {
+                apiGet("/api/admin/users")
+                    .then((d) => {
+                        allUsers = d.users || [];
+                        if (usersCountBadge) usersCountBadge.textContent = String(allUsers.length);
+                    })
+                    .catch(() => {});
+            }
+            loadTags();
+            return true;
+        }
+
         const idx = currentTracks.findIndex((t) => t.id === updatedTrack.id);
         if (idx === -1) return false;
 
-        const merged = { ...currentTracks[idx], ...updatedTrack };
+        const prev = currentTracks[idx];
+        const merged = { ...prev, ...updatedTrack };
+        if (merged.status !== activeStatus && activeStatus !== "featured") {
+            return false;
+        }
+        if (activeStatus === "featured" && !merged.featured) {
+            return false;
+        }
+
         currentTracks[idx] = merged;
 
         const card = listEl?.querySelector(`.song-card[data-song-id="${merged.id}"]`);
         if (!card) return false;
 
         updateSongCardMeta(card, merged);
+
+        const featureBtn = card.querySelector(`[data-admin-feature="${merged.id}"]`);
+        if (featureBtn) {
+            const isNowFeatured = Boolean(merged.featured);
+            featureBtn.className = `inline-flex items-center gap-1 px-3 py-1.5 rounded border text-xs font-bold uppercase tracking-wider cursor-pointer ${
+                isNowFeatured
+                    ? "bg-primary text-black border-primary hover:brightness-110"
+                    : "bg-white/5 text-white/75 border-white/10 hover:bg-white/10"
+            }`;
+            featureBtn.title = isNowFeatured ? "Remove from Featured showcase" : "Add to Featured showcase";
+            const icon = featureBtn.querySelector(".material-symbols-outlined");
+            if (icon) icon.style.fontVariationSettings = `'FILL' ${isNowFeatured ? 1 : 0}`;
+            const label = featureBtn.querySelector("span:last-child");
+            if (label) label.textContent = isNowFeatured ? "Featured" : "Feature";
+        }
+
         userTracksCache.clear();
         loadTags();
         return true;
@@ -1164,5 +1444,12 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
     }
 
-    return { load, refreshPendingBadge, updateTrackInPlace, setState, getState };
+    return {
+        load,
+        refreshPendingBadge,
+        updateTrackInPlace,
+        resetMiniPlayer: closeUsersMiniPlayer,
+        setState,
+        getState,
+    };
 }

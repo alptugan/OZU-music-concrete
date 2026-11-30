@@ -606,7 +606,17 @@ html.light .status-failed {
     right: 2px;
 }
 
-/* Footer institutional logos */
+.admin-mini-player .waveform-container {
+    height: 48px;
+    min-height: 48px;
+    margin-top: 8px;
+}
+
+/* Brand & Footer institutional logos */
+html.light .brand-logo-mark {
+    filter: invert(1) contrast(1.15);
+}
+
 html.light .footer-logo-ozu {
     filter: invert(1);
 }

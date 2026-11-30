@@ -744,6 +744,7 @@ test("feed pagination, year facets filtering, and admin featured track curation"
         name: "Archive Student",
         isAdmin: false,
     });
+    const studentCookie = `${SESSION_COOKIE}=${createSessionToken(student, sessionSecret)}`;
     const admin = db.upsertOAuthUser({
         googleSub: "sub-admin-f",
         email: "instructor@ozyegin.edu.tr",
@@ -892,4 +893,35 @@ test("feed pagination, year facets filtering, and admin featured track curation"
     assert.equal(rejectRes.status, 200);
     const afterReject = await fetch(`${baseUrl}/api/tracks?featured=1`).then((r) => r.json());
     assert.equal(afterReject.tracks.length, 0);
+
+    // Admin PATCH /api/tracks/:id can toggle featured on (auto-approving ready track) and off
+    const editFeatureOn = await fetch(`${baseUrl}/api/tracks/${tPending.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ title: "Edited & Featured", featured: true }),
+    });
+    assert.equal(editFeatureOn.status, 200);
+    const editFeatureOnData = await editFeatureOn.json();
+    assert.equal(editFeatureOnData.track.title, "Edited & Featured");
+    assert.equal(editFeatureOnData.track.status, "approved");
+    assert.equal(editFeatureOnData.track.featured, true);
+
+    const editFeatureOff = await fetch(`${baseUrl}/api/tracks/${tPending.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ featured: false }),
+    });
+    assert.equal(editFeatureOff.status, 200);
+    const editFeatureOffData = await editFeatureOff.json();
+    assert.equal(editFeatureOffData.track.featured, false);
+
+    // Non-admin PATCH /api/tracks/:id cannot toggle featured status
+    const studentFeatureTry = await fetch(`${baseUrl}/api/tracks/${tPending.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: studentCookie },
+        body: JSON.stringify({ featured: true }),
+    });
+    assert.equal(studentFeatureTry.status, 200);
+    const studentFeatureTryData = await studentFeatureTry.json();
+    assert.equal(studentFeatureTryData.track.featured, false);
 });
