@@ -8,11 +8,13 @@ import { apiDelete, apiGet } from "./api.js";
 import { fetchAuthState, initAuthUi, showToast } from "./auth.js";
 import { initUploadModal } from "./upload.js";
 import { initAdminView } from "./admin.js";
-import { fetchPublicTracks, renderSongCard, extractAllTags, renderTagFilters } from "./songRenderer.js";
+import { fetchPublicTracks, renderSongCard, extractAllTags, renderTagFilters, updateSongCardMeta } from "./songRenderer.js";
+import { parseRouteHash, buildRouteHash } from "./router.js";
 import { initPlayer, toggleSpectrogram, setSpectrogramScale, togglePlay, destroyAllPlayers, updateAllWaveformColors } from "./player.js";
 
 let authState = { user: null, authEnabled: false, devAuthEnabled: false, allowedDomains: [] };
 let allSongs = [];
+let myTracksCache = [];
 let activeTags = new Set();
 let searchQuery = "";
 let currentView = "feed"; // "feed" | "mine" | "admin"
@@ -182,6 +184,7 @@ async function loadMyTracks(uploadModal) {
     try {
         const data = await apiGet("/api/tracks/mine");
         const tracks = data.tracks || [];
+        myTracksCache = tracks;
 
         if (tracks.length === 0) {
             emptyEl?.classList.remove("hidden");
@@ -220,7 +223,7 @@ async function loadMyTracks(uploadModal) {
             const editBtn = e.target.closest("[data-my-edit]");
             if (editBtn) {
                 const id = Number(editBtn.dataset.myEdit);
-                const target = tracks.find((t) => t.id === id);
+                const target = myTracksCache.find((t) => t.id === id);
                 if (target) uploadModal.openEdit(target);
                 return;
             }
@@ -288,7 +291,24 @@ async function init() {
     let uploadModal;
     let adminView;
 
-    async function switchView(view) {
+    function syncRouteHash({ replace = false } = {}) {
+        const adminState = adminView?.getState?.() || { panel: "queue", status: "pending" };
+        const nextHash = buildRouteHash({
+            view: currentView,
+            profileUserId,
+            adminPanel: adminState.panel,
+            adminStatus: adminState.status,
+        });
+        if (window.location.hash !== nextHash) {
+            if (replace) {
+                history.replaceState(null, "", nextHash);
+            } else {
+                history.pushState(null, "", nextHash);
+            }
+        }
+    }
+
+    async function switchView(view, { updateHash = true, replaceHash = false } = {}) {
         if (view === "mine" && !authState.user) return;
         if (view === "admin" && authState.user?.role !== "admin") return;
 
@@ -312,6 +332,10 @@ async function init() {
         myTracksSection?.classList.toggle("hidden", view !== "mine");
         adminSection?.classList.toggle("hidden", view !== "admin");
 
+        if (updateHash) {
+            syncRouteHash({ replace: replaceHash });
+        }
+
         if (view === "feed") {
             await loadFeed();
         } else if (view === "mine") {
@@ -323,9 +347,25 @@ async function init() {
 
     uploadModal = initUploadModal({
         getUser: () => authState.user,
-        onTrackSaved: async () => {
+        onTrackSaved: async (payload) => {
             if (authState.user?.role === "admin") {
                 adminView.refreshPendingBadge();
+            }
+            if (payload?.action === "edit" && payload.track) {
+                if (currentView === "admin" && adminView.updateTrackInPlace(payload.track)) {
+                    return;
+                }
+                if (currentView === "mine") {
+                    const idx = myTracksCache.findIndex((t) => t.id === payload.track.id);
+                    const myCard = document
+                        .getElementById("my-tracks-list")
+                        ?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
+                    if (idx !== -1 && myCard) {
+                        myTracksCache[idx] = { ...myTracksCache[idx], ...payload.track };
+                        updateSongCardMeta(myCard, myTracksCache[idx]);
+                        return;
+                    }
+                }
             }
             if (currentView === "mine") {
                 await loadMyTracks(uploadModal);
@@ -352,7 +392,39 @@ async function init() {
             switchView("feed");
             window.scrollTo({ top: 0, behavior: "smooth" });
         },
+        onStateChange: () => {
+            if (currentView === "admin") {
+                syncRouteHash();
+            }
+        },
     });
+
+    async function applyRouteFromHash({ replaceInvalid = false } = {}) {
+        const parsed = parseRouteHash(window.location.hash);
+        let targetView = parsed.view;
+        let nextProfileUserId = parsed.profileUserId;
+        let redirected = false;
+
+        if (targetView === "admin" && authState.user?.role !== "admin") {
+            targetView = "feed";
+            nextProfileUserId = null;
+            redirected = true;
+        } else if (targetView === "mine" && !authState.user) {
+            targetView = "feed";
+            nextProfileUserId = null;
+            redirected = true;
+        }
+
+        profileUserId = targetView === "feed" ? nextProfileUserId : null;
+        if (targetView === "admin") {
+            adminView.setState({ panel: parsed.adminPanel, status: parsed.adminStatus });
+        }
+
+        await switchView(targetView, {
+            updateHash: redirected || replaceInvalid,
+            replaceHash: true,
+        });
+    }
 
     initAuthUi({
         authState,
@@ -394,6 +466,7 @@ async function init() {
 
     clearProfileBtn?.addEventListener("click", () => {
         profileUserId = null;
+        syncRouteHash();
         loadFeed();
     });
 
@@ -402,6 +475,7 @@ async function init() {
         const artistBtn = e.target.closest("[data-artist-user-id]");
         if (artistBtn) {
             profileUserId = Number(artistBtn.dataset.artistUserId);
+            syncRouteHash();
             loadFeed();
             window.scrollTo({ top: 0, behavior: "smooth" });
             return;
@@ -430,7 +504,11 @@ async function init() {
         filterFeedSongs();
     });
 
-    await loadFeed();
+    window.addEventListener("hashchange", () => {
+        applyRouteFromHash({ replaceInvalid: true });
+    });
+
+    await applyRouteFromHash({ replaceInvalid: true });
 }
 
 document.addEventListener("DOMContentLoaded", init);

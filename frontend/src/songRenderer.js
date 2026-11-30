@@ -157,13 +157,14 @@ export function renderSongCard(song, container, options = {}) {
     <div class="flex flex-col items-start w-full md:w-36 flex-shrink-0">
       <div class="relative w-full h-36 overflow-hidden rounded-md bg-surface-container-highest">
         <img
+          data-card-cover
           src="${escapeHtml(coverSrc)}"
           alt="${escapeHtml(song.title)} cover"
           class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
           onerror="this.src='${escapeHtml(defaultCoverUrl)}'"
         />
       </div>
-      ${song.year ? `<span class="px-2 py-1 bg-surface-container-highest text-white/40 text-xs font-mono rounded mt-2">${escapeHtml(String(song.year))}</span>` : ""}
+      <span data-card-year class="px-2 py-1 bg-surface-container-highest text-white/40 text-xs font-mono rounded mt-2${song.year ? "" : " hidden"}">${song.year ? escapeHtml(String(song.year)) : ""}</span>
     </div>
 
     <!-- Song Content -->
@@ -172,18 +173,18 @@ export function renderSongCard(song, container, options = {}) {
         <div class="flex flex-col sm:flex-row justify-between items-start gap-2 mb-1">
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <h2 class="font-headline text-xl font-bold tracking-tight text-white truncate">${escapeHtml(song.title)}</h2>
+              <h2 data-card-title class="font-headline text-xl font-bold tracking-tight text-white truncate">${escapeHtml(song.title)}</h2>
               ${showStatus ? renderStatusBadge(song) : ""}
             </div>
             ${artistEl}
             ${adminMetaLine}
           </div>
-          <div class="flex gap-2 flex-shrink-0 flex-wrap">
+          <div data-card-tags class="flex gap-2 flex-shrink-0 flex-wrap">
             ${tagsHtml}
           </div>
         </div>
 
-        ${song.description ? `<p class="text-xs text-on-surface-variant/90 mt-1.5 line-clamp-2">${escapeHtml(song.description)}</p>` : ""}
+        <p data-card-description class="text-xs text-on-surface-variant/90 mt-1.5 line-clamp-2${song.description ? "" : " hidden"}">${song.description ? escapeHtml(song.description) : ""}</p>
 
         ${waveformSection}
         ${reviewBanner}
@@ -236,6 +237,67 @@ export function renderSongCard(song, container, options = {}) {
 
     container.appendChild(article);
     return article;
+}
+
+/**
+ * Update a rendered song card's editable metadata in-place without rebuilding its waveform/player.
+ */
+export function updateSongCardMeta(card, song) {
+    if (!card || !song) return;
+
+    const base = import.meta.env.BASE_URL || "/";
+    const defaultCoverUrl = `${base}${DEFAULT_COVER}`;
+    const coverSrc = song.coverUrl || defaultCoverUrl;
+
+    card.dataset.title = (song.title || "").toLowerCase();
+    card.dataset.artist = (song.artist || "").toLowerCase();
+    card.dataset.tags = (song.tags || []).map((t) => t.toLowerCase()).join(",");
+
+    const titleEl = card.querySelector("[data-card-title]");
+    if (titleEl) titleEl.textContent = song.title || "";
+
+    const coverEl = card.querySelector("[data-card-cover]");
+    if (coverEl) {
+        coverEl.src = coverSrc;
+        coverEl.alt = `${song.title || "Track"} cover`;
+    }
+
+    const yearEl = card.querySelector("[data-card-year]");
+    if (yearEl) {
+        if (song.year) {
+            yearEl.textContent = String(song.year);
+            yearEl.classList.remove("hidden");
+        } else {
+            yearEl.textContent = "";
+            yearEl.classList.add("hidden");
+        }
+    }
+
+    const tagsEl = card.querySelector("[data-card-tags]");
+    if (tagsEl) {
+        tagsEl.innerHTML = (song.tags || [])
+            .map(
+                (tag) =>
+                    `<span class="px-2.5 py-1 bg-surface-container-highest text-primary text-[10px] uppercase tracking-widest font-bold rounded">${escapeHtml(tag)}</span>`,
+            )
+            .join("");
+    }
+
+    const descEl = card.querySelector("[data-card-description]");
+    if (descEl) {
+        if (song.description) {
+            descEl.textContent = song.description;
+            descEl.classList.remove("hidden");
+        } else {
+            descEl.textContent = "";
+            descEl.classList.add("hidden");
+        }
+    }
+
+    const playBtn = card.querySelector("[data-play-id]");
+    if (playBtn) {
+        playBtn.setAttribute("aria-label", `Play ${song.title || "track"}`);
+    }
 }
 
 export function escapeHtml(str) {

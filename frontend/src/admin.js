@@ -2,7 +2,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from "./api.js";
 import { showToast } from "./auth.js";
 import { destroyAllPlayers, formatTime, initPlayer, setSpectrogramScale, togglePlay, toggleSpectrogram } from "./player.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
-import { escapeHtml, renderSongCard } from "./songRenderer.js";
+import { escapeHtml, renderSongCard, updateSongCardMeta } from "./songRenderer.js";
 
 const STATUS_TABS = [
     { key: "pending", label: "Pending" },
@@ -11,6 +11,8 @@ const STATUS_TABS = [
     { key: "processing", label: "Processing" },
     { key: "failed", label: "Failed" },
 ];
+const VALID_STATUS_KEYS = new Set(STATUS_TABS.map((t) => t.key));
+const VALID_PANEL_KEYS = new Set(["queue", "users", "tags"]);
 
 function getSurname(fullName) {
     const parts = String(fullName || "")
@@ -20,7 +22,7 @@ function getSurname(fullName) {
     return parts.length > 0 ? parts[parts.length - 1] : "";
 }
 
-export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountChanged, onViewUserProfile }) {
+export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountChanged, onViewUserProfile, onStateChange }) {
     const section = document.getElementById("admin-section");
     const sectionTitle = document.getElementById("admin-section-title");
     const sectionSubtitle = document.getElementById("admin-section-subtitle");
@@ -121,6 +123,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                     stopProcessingPoll();
                     if (activeStatus === "processing") {
                         activeStatus = lastScannedPayload?.targetStatus === "approved" ? "approved" : "pending";
+                        onStateChange?.({ panel: activePanel, status: activeStatus });
                     }
                     await loadQueue();
                     await Promise.all([loadUsers(), loadTags()]);
@@ -430,41 +433,48 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
     });
 
-    function switchAdminPanel(panel) {
-        activePanel = panel;
-        queuePanel?.classList.toggle("hidden", panel !== "queue");
-        usersPanel?.classList.toggle("hidden", panel !== "users");
-        tagsPanel?.classList.toggle("hidden", panel !== "tags");
+    function applyPanelUi(panel) {
+        activePanel = VALID_PANEL_KEYS.has(panel) ? panel : "queue";
+        queuePanel?.classList.toggle("hidden", activePanel !== "queue");
+        usersPanel?.classList.toggle("hidden", activePanel !== "users");
+        tagsPanel?.classList.toggle("hidden", activePanel !== "tags");
 
         const tabClass = (active) =>
             `px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5 ${
                 active ? "bg-primary text-black" : "text-white/70 hover:text-white"
             }`;
 
-        if (tabQueueBtn) tabQueueBtn.className = tabClass(panel === "queue");
-        if (tabUsersBtn) tabUsersBtn.className = tabClass(panel === "users");
-        if (tabTagsBtn) tabTagsBtn.className = tabClass(panel === "tags");
+        if (tabQueueBtn) tabQueueBtn.className = tabClass(activePanel === "queue");
+        if (tabUsersBtn) tabUsersBtn.className = tabClass(activePanel === "users");
+        if (tabTagsBtn) tabTagsBtn.className = tabClass(activePanel === "tags");
 
         if (sectionTitle) {
             sectionTitle.textContent =
-                panel === "queue" ? "Review Queue" : panel === "users" ? "Registered Users" : "Archive Tags";
+                activePanel === "queue" ? "Review Queue" : activePanel === "users" ? "Registered Users" : "Archive Tags";
         }
         if (sectionSubtitle) {
             sectionSubtitle.textContent =
-                panel === "queue"
+                activePanel === "queue"
                     ? "Listen to student submissions, inspect spectrograms, and approve tracks to publish them to the archive."
-                    : panel === "users"
+                    : activePanel === "users"
                       ? "Click any user row to inspect their uploaded tracks, register new users, or manage profiles."
                       : "Create, rename, or remove archive tags across all tracks.";
         }
+    }
 
-        if (panel === "queue") {
+    function switchAdminPanel(panel, { notify = true } = {}) {
+        applyPanelUi(panel);
+        if (notify) {
+            onStateChange?.({ panel: activePanel, status: activeStatus });
+        }
+
+        if (activePanel === "queue") {
             return loadQueue();
         } else {
             stopProcessingPoll();
             destroyAllPlayers();
-            if (panel === "users") return loadUsers();
-            if (panel === "tags") return loadTags();
+            if (activePanel === "users") return loadUsers();
+            if (activePanel === "tags") return loadTags();
         }
     }
 
@@ -510,6 +520,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             btn.innerHTML = `<span>${escapeHtml(label)}</span><span class="px-1.5 py-0.5 rounded text-[10px] ${isActive ? "bg-black/20 text-black" : "bg-white/10 text-white/80"}">${count}</span>`;
             btn.addEventListener("click", () => {
                 activeStatus = key;
+                onStateChange?.({ panel: activePanel, status: activeStatus });
                 loadQueue();
             });
             tabsEl.appendChild(btn);
@@ -1028,10 +1039,42 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     async function load() {
         userTracksCache.clear();
+        applyPanelUi(activePanel);
         await Promise.all([loadUsers(), loadTags()]);
         if (activePanel === "queue") {
             await loadQueue();
         }
+    }
+
+    function updateTrackInPlace(updatedTrack) {
+        if (!updatedTrack?.id) return false;
+        const idx = currentTracks.findIndex((t) => t.id === updatedTrack.id);
+        if (idx === -1) return false;
+
+        const merged = { ...currentTracks[idx], ...updatedTrack };
+        currentTracks[idx] = merged;
+
+        const card = listEl?.querySelector(`.song-card[data-song-id="${merged.id}"]`);
+        if (!card) return false;
+
+        updateSongCardMeta(card, merged);
+        userTracksCache.clear();
+        loadTags();
+        return true;
+    }
+
+    function setState({ panel, status } = {}) {
+        if (panel && VALID_PANEL_KEYS.has(panel)) {
+            activePanel = panel;
+        }
+        if (status && VALID_STATUS_KEYS.has(status)) {
+            activeStatus = status;
+        }
+        applyPanelUi(activePanel);
+    }
+
+    function getState() {
+        return { panel: activePanel, status: activeStatus };
     }
 
     async function refreshPendingBadge() {
@@ -1043,5 +1086,5 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }
     }
 
-    return { load, refreshPendingBadge };
+    return { load, refreshPendingBadge, updateTrackInPlace, setState, getState };
 }

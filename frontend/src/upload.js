@@ -476,10 +476,10 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                     formData.append("cover", coverInput.files[0]);
                 }
 
-                await apiPatch(`/api/tracks/${editingTrackId}`, formData);
+                const res = await apiPatch(`/api/tracks/${editingTrackId}`, formData);
                 dialog.close();
                 showToast("Track updated.", "success");
-                onTrackSaved?.();
+                onTrackSaved?.({ action: "edit", track: res?.track || null });
                 return;
             }
 

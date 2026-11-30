@@ -629,32 +629,39 @@ export function getPlayer(songId) {
     return players.get(songId);
 }
 
-export function destroyPlayer(songId) {
-    const playerData = players.get(songId);
+function cleanupPlayerInstance(playerData) {
     if (!playerData) return;
     if (playerData.smoothRafId !== null) {
         cancelAnimationFrame(playerData.smoothRafId);
         playerData.smoothRafId = null;
     }
+    const audioEl = playerData.audioEl || playerData.ws?.getMediaElement?.();
+    if (audioEl) {
+        try {
+            audioEl.pause();
+            audioEl.removeAttribute("src");
+            audioEl.load();
+        } catch {
+            // ignore media cleanup errors
+        }
+    }
     try {
-        playerData.ws.destroy();
+        playerData.ws?.destroy();
     } catch {
         // ignore destroy cleanup errors
     }
+}
+
+export function destroyPlayer(songId) {
+    const playerData = players.get(songId);
+    if (!playerData) return;
+    cleanupPlayerInstance(playerData);
     players.delete(songId);
 }
 
 export function destroyAllPlayers() {
     players.forEach((player) => {
-        if (player.smoothRafId !== null) {
-            cancelAnimationFrame(player.smoothRafId);
-            player.smoothRafId = null;
-        }
-        try {
-            player.ws.destroy();
-        } catch {
-            // ignore
-        }
+        cleanupPlayerInstance(player);
     });
     players.clear();
 }

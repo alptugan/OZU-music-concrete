@@ -19,6 +19,7 @@ import {
 } from "../src/gdriveFolder.js";
 import { createApp } from "../src/index.js";
 import { generatePseudoTitle } from "../../frontend/src/pseudoTitle.js";
+import { buildRouteHash, parseRouteHash } from "../../frontend/src/router.js";
 
 test("gdriveFolder helpers: URL validation, Moodle name trimming, hidden filter, dates, titles", () => {
     assert.equal(
@@ -324,4 +325,63 @@ test("generatePseudoTitle returns unique, non-empty, emoji-free titles across ta
         }
         assert.equal(seen.size, 20);
     }
+});
+
+test("hash router parses and builds exact view, profile, and admin tab routes", () => {
+    assert.deepEqual(parseRouteHash(""), {
+        view: "feed",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#profile/42"), {
+        view: "feed",
+        profileUserId: 42,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#mine"), {
+        view: "mine",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#admin/queue/approved"), {
+        view: "admin",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "approved",
+    });
+    assert.deepEqual(parseRouteHash("#admin/pending"), {
+        view: "admin",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#admin/users"), {
+        view: "admin",
+        profileUserId: null,
+        adminPanel: "users",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#admin/tags"), {
+        view: "admin",
+        profileUserId: null,
+        adminPanel: "tags",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#unknown/route"), {
+        view: "feed",
+        profileUserId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+
+    assert.equal(buildRouteHash({ view: "feed" }), "#feed");
+    assert.equal(buildRouteHash({ view: "feed", profileUserId: 42 }), "#profile/42");
+    assert.equal(buildRouteHash({ view: "mine" }), "#mine");
+    assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "pending" }), "#admin/queue/pending");
+    assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "approved" }), "#admin/queue/approved");
+    assert.equal(buildRouteHash({ view: "admin", adminPanel: "users" }), "#admin/users");
+    assert.equal(buildRouteHash({ view: "admin", adminPanel: "tags" }), "#admin/tags");
 });
