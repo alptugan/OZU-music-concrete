@@ -103,6 +103,7 @@ body {
 /* Wavesurfer container styling */
 .waveform-container {
     position: relative;
+    overflow: hidden;
     cursor: pointer;
     margin-top: 0.75rem;
 }
@@ -273,13 +274,61 @@ body {
     }
 }
 
-/* Song card */
+/* Song card container-query studio layout */
 .song-card {
-    transition: all 0.3s ease;
+    container-type: inline-size;
+    container-name: song-card;
+    transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.song-card-grid {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-areas:
+        "media header"
+        "audio audio"
+        "transport transport"
+        "actions actions";
+    column-gap: 0.875rem;
+    row-gap: 0.5rem;
+    align-items: start;
+}
+
+.song-card-media {
+    grid-area: media;
+}
+
+.song-card-header {
+    grid-area: header;
+}
+
+.song-card-audio {
+    grid-area: audio;
+}
+
+.song-card-transport {
+    grid-area: transport;
+}
+
+.song-card-actions {
+    grid-area: actions;
+}
+
+@container song-card (min-width: 560px) {
+    .song-card-grid {
+        grid-template-columns: 128px minmax(0, 1fr);
+        grid-template-areas:
+            "media header"
+            "media audio"
+            "media transport"
+            "actions actions";
+        column-gap: 1.25rem;
+        row-gap: 0.25rem;
+    }
 }
 
 .song-card:hover {
-    border-color: rgba(255, 187, 0, 0.5);
+    border-color: rgba(255, 187, 0, 0.45);
 }
 
 /* Active song card — keeps highlight while playing or paused */
@@ -299,17 +348,56 @@ body {
     border-color: rgba(255, 187, 0, 0.3);
 }
 
-/* View & LUFS toggle active states */
+/* View & LUFS studio control pill states */
+.studio-pill-btn:focus-visible,
+.song-play-btn:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
 .view-toggle-btn.active {
-    color: #ffbb00;
+    color: var(--color-primary);
+    background: rgba(252, 191, 73, 0.12);
+    border-color: rgba(252, 191, 73, 0.35);
+}
+
+.lufs-toggle-btn {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.1);
 }
 
 .lufs-toggle-btn.active {
     color: var(--color-primary);
+    background: rgba(252, 191, 73, 0.12);
+    border-color: rgba(252, 191, 73, 0.35);
 }
 
 .lufs-toggle-btn:not(.active) {
     opacity: 0.72;
+}
+
+html.light .lufs-toggle-btn:not(.active) {
+    background: rgba(0, 0, 0, 0.04);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+html.light .view-toggle-btn.active,
+html.light .lufs-toggle-btn.active {
+    background: rgba(201, 148, 10, 0.12);
+    border-color: rgba(201, 148, 10, 0.4);
+}
+
+@media (pointer: coarse) {
+    .song-play-btn {
+        width: 44px;
+        height: 44px;
+    }
+
+    .studio-pill-btn {
+        min-height: 44px;
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+    }
 }
 
 /* Scrollbar styling */

@@ -286,6 +286,10 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     }
 
     function updatePlayheadPosition(ratio, visible) {
+        const clampedRatio = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+        playerData.currentRatio = clampedRatio;
+        playerData.playheadVisible = Boolean(visible);
+
         if (playheadEl) {
             if (!visible) {
                 playheadEl.classList.add("hidden");
@@ -293,7 +297,7 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
                 playheadEl.classList.remove("hidden");
                 const width = container.clientWidth || 0;
                 if (width > 0) {
-                    const clampedX = Math.max(0, Math.min(width - 2, ratio * width));
+                    const clampedX = Math.max(0, Math.min(width - 2, clampedRatio * width));
                     playheadEl.style.transform = `translate3d(${clampedX}px, 0, 0)`;
                     if (playheadLabel) {
                         const labelWidth = playheadLabel.offsetWidth || 36;
@@ -312,7 +316,7 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
                 specPlayhead.classList.remove("hidden");
                 const sw = specViewer.clientWidth || 0;
                 if (sw > 0) {
-                    const sx = Math.max(0, Math.min(sw - 2, ratio * sw));
+                    const sx = Math.max(0, Math.min(sw - 2, clampedRatio * sw));
                     specPlayhead.style.transform = `translate3d(${sx}px, 0, 0)`;
                 }
             }
@@ -320,6 +324,16 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     }
 
     playerData.syncPlayhead = (ratio, visible) => updatePlayheadPosition(ratio, visible);
+
+    if (typeof ResizeObserver === "function") {
+        playerData.resizeObserver = new ResizeObserver(() => {
+            if (playerData.playheadVisible || playerData.currentRatio > 0) {
+                ws.renderer?.renderProgress(playerData.currentRatio, ws.isPlaying());
+                updatePlayheadPosition(playerData.currentRatio, playerData.playheadVisible);
+            }
+        });
+        playerData.resizeObserver.observe(container);
+    }
 
     function renderSmoothAt(seconds, showPlayhead) {
         const duration = getEffectiveDuration(song, ws);
@@ -578,6 +592,9 @@ export function initPlayer(song, waveformSelector) {
         renderedTime: 0,
         lastMediaTime: 0,
         lastPerfNow: 0,
+        currentRatio: 0,
+        playheadVisible: false,
+        resizeObserver: null,
         isBuffering: false,
         lufsEnabled: true,
         lufsMeasured: Number.isFinite(song.lufs) ? song.lufs : null,
@@ -651,6 +668,9 @@ function buildSpectrogramViewer(playerData, songId) {
 
     playerData.specViewerEl = viewer;
     playerData.specPlayheadEl = playhead;
+    if (viewer) {
+        playerData.resizeObserver?.observe(viewer);
+    }
     renderAxisTicks(axis, playerData.spectrogramScale);
 
     img.addEventListener("load", () => {
@@ -823,6 +843,14 @@ function cleanupPlayerInstance(playerData) {
     if (playerData.smoothRafId !== null) {
         cancelAnimationFrame(playerData.smoothRafId);
         playerData.smoothRafId = null;
+    }
+    if (playerData.resizeObserver) {
+        try {
+            playerData.resizeObserver.disconnect();
+        } catch {
+            // ignore resizeObserver disconnect errors
+        }
+        playerData.resizeObserver = null;
     }
     if (playerData.audioGraph) {
         const { source, dryGain, boostGain, limiter, limitedOutGain } = playerData.audioGraph;
