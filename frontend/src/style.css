@@ -299,9 +299,17 @@ body {
     border-color: rgba(255, 187, 0, 0.3);
 }
 
-/* View toggle active state */
+/* View & LUFS toggle active states */
 .view-toggle-btn.active {
     color: #ffbb00;
+}
+
+.lufs-toggle-btn.active {
+    color: var(--color-primary);
+}
+
+.lufs-toggle-btn:not(.active) {
+    opacity: 0.72;
 }
 
 /* Scrollbar styling */

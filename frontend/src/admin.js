@@ -1,6 +1,6 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from "./api.js";
 import { showToast } from "./auth.js";
-import { destroyAllPlayers, formatTime, initPlayer, setSpectrogramScale, togglePlay, toggleSpectrogram } from "./player.js";
+import { destroyAllPlayers, formatTime, initPlayer, setSpectrogramScale, toggleLufsNormalization, togglePlay, toggleSpectrogram } from "./player.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
 import { escapeHtml, renderSongCard, updateSongCardMeta } from "./songRenderer.js";
 
@@ -942,6 +942,12 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         const scaleBtn = e.target.closest("[data-spec-scale]");
         if (scaleBtn) {
             setSpectrogramScale(Number(scaleBtn.dataset.songId), scaleBtn.dataset.specScale);
+            return;
+        }
+
+        const lufsBtn = e.target.closest("[data-lufs-toggle]");
+        if (lufsBtn) {
+            toggleLufsNormalization(Number(lufsBtn.dataset.lufsToggle));
             return;
         }
 

@@ -1,4 +1,5 @@
 import { apiGet } from "./api.js";
+import { computeLufsAdjustment } from "./loudness.js";
 import { formatTime } from "./player.js";
 
 const DEFAULT_COVER = "covers/cover-default.png";
@@ -95,6 +96,10 @@ export function renderSongCard(song, container, options = {}) {
         : `<p class="text-sm text-on-surface-variant">${escapeHtml(song.artist)}</p>`;
 
     const canPlay = Boolean(song.streamUrl) && song.status !== "processing" && song.status !== "failed";
+    const initialLufsAdj = computeLufsAdjustment({
+        lufsIntegrated: song.lufs,
+        truePeakDb: song.truePeak,
+    });
     const durationText = Number.isFinite(song.duration) && song.duration > 0 ? formatTime(song.duration) : "&mdash;";
 
     const hasLufs = typeof song.lufs === "number" && Number.isFinite(song.lufs);
@@ -214,6 +219,14 @@ export function renderSongCard(song, container, options = {}) {
               <button type="button" data-spec-scale="linear" data-song-id="${song.id}"
                 class="px-2 py-0.5 rounded text-white/60 hover:text-white cursor-pointer transition-colors">Linear</button>
             </div>
+            <button type="button" data-lufs-toggle="${song.id}" aria-pressed="true"
+              title="Loudness normalization ON (-14.0 LUFS target, ${escapeHtml(initialLufsAdj.label)}). Click to bypass."
+              class="lufs-toggle-btn active flex items-center gap-1.5 text-on-surface-variant hover:text-white transition-colors cursor-pointer"
+              aria-label="Toggle LUFS loudness adjustment">
+              <span class="material-symbols-outlined text-lg">tune</span>
+              <span class="lufs-label text-[10px] uppercase font-bold tracking-wider">LUFS</span>
+              <span class="lufs-gain-readout text-[10px] font-mono opacity-85">${escapeHtml(initialLufsAdj.label)}</span>
+            </button>
           `
                   : ""
           }

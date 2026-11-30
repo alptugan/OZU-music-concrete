@@ -1,5 +1,6 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiUploadWithProgress } from "./api.js";
 import { showToast } from "./auth.js";
+import { measureBlobLoudness } from "./loudness.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
 
 const DEFAULT_TAGS = [
@@ -15,84 +16,13 @@ const DEFAULT_TAGS = [
 const DAVINCI_TUTORIAL_URL = "https://www.youtube.com/watch?v=HSWdMz3Iwpc";
 
 /**
- * Estimate integrated loudness (LUFS) in-browser using ITU-R BS.1770-4 K-weighting filters.
+ * Measure integrated loudness (LUFS) in-browser using @audio/loudness (ITU-R BS.1770-4).
  */
 async function measureFileLufsClient(file) {
     const maxClientBytes = 60 * 1024 * 1024;
     if (!file || file.size > maxClientBytes) return null;
-
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    if (!AudioCtx || !OfflineCtx) return null;
-
-    const arrayBuffer = await file.arrayBuffer();
-    const decodeCtx = new AudioCtx();
-    let decoded;
-    try {
-        decoded = await decodeCtx.decodeAudioData(arrayBuffer);
-    } finally {
-        await decodeCtx.close().catch(() => {});
-    }
-
-    const offline = new OfflineCtx(decoded.numberOfChannels, decoded.length, decoded.sampleRate);
-    const source = offline.createBufferSource();
-    source.buffer = decoded;
-
-    // Stage 1: +4 dB high-shelf at 1500 Hz
-    const shelf = offline.createBiquadFilter();
-    shelf.type = "highshelf";
-    shelf.frequency.value = 1500;
-    shelf.Q.value = Math.SQRT1_2;
-    shelf.gain.value = 4.0;
-
-    // Stage 2: 38 Hz high-pass
-    const hp = offline.createBiquadFilter();
-    hp.type = "highpass";
-    hp.frequency.value = 38;
-    hp.Q.value = 0.5;
-
-    source.connect(shelf);
-    shelf.connect(hp);
-    hp.connect(offline.destination);
-    source.start(0);
-
-    const kWeighted = await offline.startRendering();
-    const blockSamples = Math.max(1, Math.floor(0.4 * kWeighted.sampleRate));
-    const stepSamples = Math.max(1, Math.floor(0.1 * kWeighted.sampleRate));
-
-    const channels = [];
-    for (let ch = 0; ch < kWeighted.numberOfChannels; ch++) {
-        channels.push(kWeighted.getChannelData(ch));
-    }
-
-    const blockEnergies = [];
-    for (let start = 0; start + blockSamples <= kWeighted.length; start += stepSamples) {
-        let sumEnergy = 0;
-        for (let ch = 0; ch < channels.length; ch++) {
-            const data = channels[ch];
-            let sq = 0;
-            for (let i = start; i < start + blockSamples; i++) {
-                sq += data[i] * data[i];
-            }
-            const weight = ch >= 3 ? 1.41 : 1.0;
-            sumEnergy += weight * (sq / blockSamples);
-        }
-        const loudness = -0.691 + 10 * Math.log10(Math.max(sumEnergy, 1e-12));
-        if (loudness > -70) {
-            blockEnergies.push(sumEnergy);
-        }
-    }
-
-    if (blockEnergies.length === 0) return null;
-    const meanAbs = blockEnergies.reduce((a, b) => a + b, 0) / blockEnergies.length;
-    const relThreshold = -0.691 + 10 * Math.log10(Math.max(meanAbs, 1e-12)) - 10;
-
-    const gated = blockEnergies.filter((e) => -0.691 + 10 * Math.log10(Math.max(e, 1e-12)) >= relThreshold);
-    const finalEnergy = gated.length > 0 ? gated.reduce((a, b) => a + b, 0) / gated.length : meanAbs;
-    const lufs = -0.691 + 10 * Math.log10(Math.max(finalEnergy, 1e-12));
-
-    if (!Number.isFinite(lufs)) return null;
-    return Math.round(lufs * 10) / 10;
+    const { lufsIntegrated } = await measureBlobLoudness(file);
+    return lufsIntegrated;
 }
 
 export function initUploadModal({ getUser, onTrackSaved }) {

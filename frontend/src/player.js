@@ -1,8 +1,19 @@
 import WaveSurfer from "wavesurfer.js";
 import Hover from "wavesurfer.js/dist/plugins/hover.esm.js";
+import { computeLufsAdjustment, LIMITER_CEILING_DB, measureBlobLoudness, TARGET_LUFS } from "./loudness.js";
 
 // Store all active wavesurfer instances keyed by song id
 const players = new Map();
+let sharedAudioCtx = null;
+
+function getSharedAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+        sharedAudioCtx = new AudioCtx();
+    }
+    return sharedAudioCtx;
+}
 
 const LOG_TICKS = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20];
 const LIN_TICKS = [20000, 16000, 12000, 8000, 4000, 0];
@@ -90,6 +101,147 @@ function ensurePlayheadElement(container) {
         head,
         label: head.querySelector(".playback-head-label"),
     };
+}
+
+function updateLufsButtonUi(playerData, adj) {
+    const scope = playerData.card || document;
+    const btn = scope.querySelector(`[data-lufs-toggle="${playerData.song.id}"]`);
+    if (!btn) return;
+
+    const enabled = playerData.lufsEnabled;
+    btn.classList.toggle("active", enabled);
+    btn.setAttribute("aria-pressed", String(enabled));
+
+    const labelEl = btn.querySelector(".lufs-label");
+    if (labelEl) {
+        labelEl.textContent = enabled ? "LUFS" : "LUFS OFF";
+    }
+
+    const readoutEl = btn.querySelector(".lufs-gain-readout");
+    if (readoutEl) {
+        if (playerData.lufsMeasuring && !adj.hasMeasurement) {
+            readoutEl.textContent = "...";
+        } else if (!enabled) {
+            readoutEl.textContent = "0.0 dB";
+        } else {
+            readoutEl.textContent = adj.label;
+        }
+    }
+
+    if (!enabled) {
+        btn.title = "Loudness normalization OFF (raw audio). Click to normalize to -14.0 LUFS.";
+    } else if (adj.hasMeasurement) {
+        const limiterNote = adj.needsLimiter ? ` with ${LIMITER_CEILING_DB.toFixed(1)} dBTP limiter` : "";
+        btn.title = `Loudness normalization ON (${TARGET_LUFS.toFixed(1)} LUFS target, ${adj.label}${limiterNote}). Click to bypass.`;
+    } else {
+        btn.title = `Loudness normalization ON (${TARGET_LUFS.toFixed(1)} LUFS target). Click to bypass.`;
+    }
+}
+
+function rampParam(param, value, ctx, immediate) {
+    const now = ctx.currentTime;
+    param.cancelScheduledValues(now);
+    if (immediate) {
+        param.setValueAtTime(value, now);
+    } else {
+        param.setValueAtTime(param.value, now);
+        param.linearRampToValueAtTime(value, now + 0.015);
+    }
+}
+
+function applyLufsGain(playerData, { immediate = false } = {}) {
+    const adj = computeLufsAdjustment({
+        lufsIntegrated: playerData.lufsMeasured,
+        truePeakDb: playerData.truePeakMeasured,
+    });
+    updateLufsButtonUi(playerData, adj);
+
+    const graph = playerData.audioGraph;
+    if (!graph) return;
+
+    const { ctx, dryGain, boostGain, limitedOutGain } = graph;
+    if (!playerData.lufsEnabled) {
+        rampParam(dryGain.gain, 1.0, ctx, immediate);
+        rampParam(limitedOutGain.gain, 0.0, ctx, immediate);
+        return;
+    }
+
+    if (adj.needsLimiter) {
+        rampParam(boostGain.gain, adj.linearGain, ctx, immediate);
+        rampParam(dryGain.gain, 0.0, ctx, immediate);
+        rampParam(limitedOutGain.gain, 1.0, ctx, immediate);
+    } else {
+        rampParam(dryGain.gain, adj.linearGain, ctx, immediate);
+        rampParam(limitedOutGain.gain, 0.0, ctx, immediate);
+    }
+}
+
+function ensureAudioGraph(playerData) {
+    if (playerData.audioGraph) return playerData.audioGraph;
+
+    const audioEl = playerData.audioEl || playerData.ws?.getMediaElement?.();
+    if (!audioEl) return null;
+    playerData.audioEl = audioEl;
+
+    const ctx = getSharedAudioContext();
+    if (!ctx) return null;
+
+    try {
+        const source = ctx.createMediaElementSource(audioEl);
+        const dryGain = ctx.createGain();
+        const boostGain = ctx.createGain();
+        const limitedOutGain = ctx.createGain();
+
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.setValueAtTime(LIMITER_CEILING_DB, ctx.currentTime);
+        limiter.knee.setValueAtTime(0, ctx.currentTime);
+        limiter.ratio.setValueAtTime(20, ctx.currentTime);
+        limiter.attack.setValueAtTime(0.002, ctx.currentTime);
+        limiter.release.setValueAtTime(0.08, ctx.currentTime);
+
+        source.connect(dryGain);
+        dryGain.connect(ctx.destination);
+
+        source.connect(boostGain);
+        boostGain.connect(limiter);
+        limiter.connect(limitedOutGain);
+        limitedOutGain.connect(ctx.destination);
+
+        playerData.audioGraph = { ctx, source, dryGain, boostGain, limiter, limitedOutGain };
+        applyLufsGain(playerData, { immediate: true });
+        return playerData.audioGraph;
+    } catch (err) {
+        console.warn(`[player] Web Audio LUFS graph unavailable for track ${playerData.song.id}:`, err.message);
+        return null;
+    }
+}
+
+async function ensureClientLufsMeasurement(playerData) {
+    if (playerData.lufsMeasured !== null || playerData.lufsMeasuring || !playerData.audioUrl) return;
+    playerData.lufsMeasuring = true;
+    applyLufsGain(playerData, { immediate: true });
+
+    try {
+        const res = await fetch(playerData.audioUrl, { credentials: "same-origin" });
+        if (!res.ok) return;
+        const buffer = await res.arrayBuffer();
+        if (!players.has(playerData.song.id)) return;
+
+        const metrics = await measureBlobLoudness(buffer);
+        if (!players.has(playerData.song.id)) return;
+
+        if (Number.isFinite(metrics.lufsIntegrated)) {
+            playerData.lufsMeasured = metrics.lufsIntegrated;
+            playerData.truePeakMeasured = Number.isFinite(metrics.truePeakDb) ? metrics.truePeakDb : null;
+        }
+    } catch {
+        // fallback cleanly to 0 dB gain
+    } finally {
+        playerData.lufsMeasuring = false;
+        if (players.has(playerData.song.id)) {
+            applyLufsGain(playerData, { immediate: false });
+        }
+    }
 }
 
 /**
@@ -275,6 +427,13 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
     });
 
     ws.on("play", () => {
+        const graph = ensureAudioGraph(playerData);
+        if (graph?.ctx?.state === "suspended") {
+            graph.ctx.resume().catch(() => {});
+        }
+        if (playerData.lufsEnabled && playerData.lufsMeasured === null) {
+            ensureClientLufsMeasurement(playerData);
+        }
         pauseOthers(song.id);
         document.querySelectorAll(".song-card.active").forEach((otherCard) => {
             if (otherCard !== card) {
@@ -378,6 +537,7 @@ export function initPlayer(song, waveformSelector) {
 
     // Stream-only HTML5 audio element
     const audio = new Audio();
+    audio.crossOrigin = "anonymous";
     audio.preload = hasPrecomputedPeaks ? "metadata" : "auto";
     audio.controlsList = "nodownload";
     audio.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -396,11 +556,15 @@ export function initPlayer(song, waveformSelector) {
     }
 
     const ws = WaveSurfer.create(baseOpts);
+    const resolvedAudioEl = hasPrecomputedPeaks ? audio : ws.getMediaElement?.() || null;
+    if (resolvedAudioEl) {
+        resolvedAudioEl.crossOrigin = "anonymous";
+    }
 
     const playerData = {
         ws,
         song,
-        audioEl: hasPrecomputedPeaks ? audio : ws.getMediaElement?.() || null,
+        audioEl: resolvedAudioEl,
         audioUrl,
         container,
         card: container.closest(".song-card") || document,
@@ -415,10 +579,16 @@ export function initPlayer(song, waveformSelector) {
         lastMediaTime: 0,
         lastPerfNow: 0,
         isBuffering: false,
+        lufsEnabled: true,
+        lufsMeasured: Number.isFinite(song.lufs) ? song.lufs : null,
+        truePeakMeasured: Number.isFinite(song.truePeak) ? song.truePeak : null,
+        lufsMeasuring: false,
+        audioGraph: null,
     };
     players.set(song.id, playerData);
 
     attachPlayerEvents(playerData, song, container, playerData.audioEl);
+    applyLufsGain(playerData, { immediate: true });
 
     ws.on("error", (err) => {
         console.error(`Error loading song ${song.id}:`, err);
@@ -622,7 +792,26 @@ export function setSpectrogramScale(songId, scale) {
 export function togglePlay(songId) {
     const playerData = players.get(songId);
     if (!playerData) return;
+    const graph = ensureAudioGraph(playerData);
+    if (graph?.ctx?.state === "suspended") {
+        graph.ctx.resume().catch(() => {});
+    }
     playerData.ws.playPause();
+}
+
+export function toggleLufsNormalization(songId) {
+    const playerData = players.get(songId);
+    if (!playerData) return false;
+    playerData.lufsEnabled = !playerData.lufsEnabled;
+
+    if (playerData.audioGraph?.ctx?.state === "suspended") {
+        playerData.audioGraph.ctx.resume().catch(() => {});
+    }
+    if (playerData.lufsEnabled && playerData.lufsMeasured === null) {
+        ensureClientLufsMeasurement(playerData);
+    }
+    applyLufsGain(playerData, { immediate: false });
+    return playerData.lufsEnabled;
 }
 
 export function getPlayer(songId) {
@@ -634,6 +823,17 @@ function cleanupPlayerInstance(playerData) {
     if (playerData.smoothRafId !== null) {
         cancelAnimationFrame(playerData.smoothRafId);
         playerData.smoothRafId = null;
+    }
+    if (playerData.audioGraph) {
+        const { source, dryGain, boostGain, limiter, limitedOutGain } = playerData.audioGraph;
+        for (const node of [source, dryGain, boostGain, limiter, limitedOutGain]) {
+            try {
+                node?.disconnect();
+            } catch {
+                // ignore node disconnect errors
+            }
+        }
+        playerData.audioGraph = null;
     }
     const audioEl = playerData.audioEl || playerData.ws?.getMediaElement?.();
     if (audioEl) {
