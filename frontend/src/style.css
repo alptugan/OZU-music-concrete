@@ -314,7 +314,28 @@ body {
     grid-area: actions;
 }
 
-@container song-card (min-width: 560px) {
+@container song-card (max-width: 539px) {
+    .song-card-telemetry {
+        width: 100%;
+        justify-content: space-between;
+        margin-left: 0;
+    }
+}
+
+@container song-card (min-width: 540px) {
+    .song-card-grid {
+        grid-template-columns: 112px minmax(0, 1fr);
+        grid-template-areas:
+            "media header"
+            "media audio"
+            "transport transport"
+            "actions actions";
+        column-gap: 1.25rem;
+        row-gap: 0.25rem;
+    }
+}
+
+@container song-card (min-width: 720px) {
     .song-card-grid {
         grid-template-columns: 128px minmax(0, 1fr);
         grid-template-areas:
@@ -322,9 +343,19 @@ body {
             "media audio"
             "media transport"
             "actions actions";
-        column-gap: 1.25rem;
-        row-gap: 0.25rem;
     }
+}
+
+/* Explicit display helpers so .hidden always overrides inline-flex */
+.spec-scale-group,
+.admin-inline-btn {
+    display: inline-flex;
+    align-items: center;
+}
+
+.spec-scale-group.hidden,
+.admin-inline-btn.hidden {
+    display: none;
 }
 
 .song-card:hover {
@@ -389,14 +420,13 @@ html.light .lufs-toggle-btn.active {
 
 @media (pointer: coarse) {
     .song-play-btn {
-        width: 44px;
-        height: 44px;
+        width: 40px;
+        height: 40px;
     }
 
-    .studio-pill-btn {
-        min-height: 44px;
-        padding-left: 0.75rem;
-        padding-right: 0.75rem;
+    .studio-pill-btn,
+    .spec-scale-group {
+        min-height: 40px;
     }
 }
 

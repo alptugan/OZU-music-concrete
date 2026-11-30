@@ -120,9 +120,9 @@ export function renderSongCard(song, container, options = {}) {
         ? `<span class="material-symbols-outlined text-[14px] leading-none text-amber-400" aria-label="Loudness outside target range">warning</span>`
         : "";
     const lufsBadgeHtml = hasLufs
-        ? `<span title="${escapeHtml(lufsParts.join(" · "))}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-highest border ${
+        ? `<span title="${escapeHtml(lufsParts.join(" · "))}" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-surface-container-highest border ${
               lufsOutOfRange || isHotPeak ? "border-amber-500/40 text-amber-300" : "border-white/10 text-white/70"
-          } text-[11px] font-mono">${warnIconHtml}<span>${song.lufs.toFixed(1)} LUFS</span></span>`
+          } text-[11px] font-mono whitespace-nowrap tabular-nums">${warnIconHtml}<span>${song.lufs.toFixed(1)} LUFS</span></span>`
         : "";
 
     const waveformSection = canPlay
@@ -200,38 +200,38 @@ export function renderSongCard(song, container, options = {}) {
       ${
           canPlay
               ? `
-        <div class="song-card-transport flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 mt-3 pt-2.5 border-t border-white/5 min-w-0">
-          <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <div class="song-card-transport flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-3 pt-2.5 border-t border-white/5 min-w-0">
+          <div class="song-card-controls flex flex-wrap items-center gap-2 min-w-0">
             <button data-play-id="${song.id}"
-              class="song-play-btn w-10 h-10 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95 cursor-pointer flex-shrink-0"
+              class="song-play-btn w-9 h-9 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95 cursor-pointer flex-shrink-0"
               aria-label="Play ${escapeHtml(song.title)}">
-              <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+              <span class="material-symbols-outlined text-xl" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
             </button>
             <button data-toggle-id="${song.id}"
-              class="view-toggle-btn studio-pill-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/5 border border-white/10 hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+              class="view-toggle-btn studio-pill-btn inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-white/5 border border-white/10 hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
               aria-label="Toggle spectrogram view">
-              <span class="material-symbols-outlined text-base leading-none">equalizer</span>
+              <span class="material-symbols-outlined text-[16px] leading-none">equalizer</span>
               <span class="view-label text-[10px] uppercase font-bold tracking-wider">Spectrogram</span>
             </button>
             <div data-spec-scale-group="${song.id}"
-              class="hidden inline-flex items-center rounded-md bg-surface-container-highest border border-white/10 p-0.5 text-[10px] font-bold uppercase tracking-wider flex-shrink-0">
+              class="spec-scale-group hidden h-8 rounded-md bg-surface-container-highest border border-white/10 p-0.5 text-[10px] font-bold uppercase tracking-wider flex-shrink-0">
               <button type="button" data-spec-scale="logarithmic" data-song-id="${song.id}"
-                class="px-2 py-1 rounded bg-primary text-black cursor-pointer transition-colors">Log</button>
+                class="h-full px-2 rounded bg-primary text-black cursor-pointer transition-colors">Log</button>
               <button type="button" data-spec-scale="linear" data-song-id="${song.id}"
-                class="px-2 py-1 rounded text-white/60 hover:text-white cursor-pointer transition-colors">Linear</button>
+                class="h-full px-2 rounded text-white/60 hover:text-white cursor-pointer transition-colors">Linear</button>
             </div>
             <button type="button" data-lufs-toggle="${song.id}" aria-pressed="true"
               title="Loudness normalization ON (-14.0 LUFS target, ${escapeHtml(initialLufsAdj.label)}). Click to bypass."
-              class="lufs-toggle-btn studio-pill-btn active inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+              class="lufs-toggle-btn studio-pill-btn active inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
               aria-label="Toggle LUFS loudness adjustment">
-              <span class="material-symbols-outlined text-base leading-none">tune</span>
+              <span class="material-symbols-outlined text-[16px] leading-none">tune</span>
               <span class="lufs-label text-[10px] uppercase font-bold tracking-wider">LUFS</span>
               <span class="lufs-gain-readout text-[10px] font-mono tabular-nums opacity-90">${escapeHtml(initialLufsAdj.label)}</span>
             </button>
           </div>
-          <div class="flex items-center gap-2.5 ml-auto text-on-surface-variant whitespace-nowrap tabular-nums">
+          <div class="song-card-telemetry flex items-center gap-2.5 ml-auto text-on-surface-variant whitespace-nowrap tabular-nums">
             ${lufsBadgeHtml}
-            <div class="flex items-center gap-1.5 text-xs font-mono">
+            <div class="h-8 inline-flex items-center gap-1 text-xs font-mono tabular-nums">
               <span id="${idPrefix}time-${song.id}">0:00</span>
               <span class="text-white/25">/</span>
               <span id="${idPrefix}duration-${song.id}">${durationText}</span>
