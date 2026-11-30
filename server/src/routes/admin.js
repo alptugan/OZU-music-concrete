@@ -318,7 +318,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         try {
             const folderUrl = String(req.body?.folderUrl || "").trim();
             const tags = normalizeImportTags(req.body?.tags);
-            const autoCourseTags = req.body?.autoCourseTags !== false;
+            const autoCourseTags = req.body?.autoCourseTags === true;
 
             const scan = await scanGDriveFolder(folderUrl, {
                 defaultTags: tags,
@@ -351,7 +351,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         try {
             const folderUrl = String(req.body?.folderUrl || "").trim();
             const tags = normalizeImportTags(req.body?.tags);
-            const autoCourseTags = req.body?.autoCourseTags !== false;
+            const autoCourseTags = req.body?.autoCourseTags === true;
             const targetStatus = req.body?.targetStatus === "approved" ? "approved" : "pending";
             const rawOverrides =
                 req.body?.overrides && typeof req.body.overrides === "object" ? req.body.overrides : {};

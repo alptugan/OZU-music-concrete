@@ -13,6 +13,7 @@ import {
 } from "./player.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
 import { escapeHtml, renderSongCard, updateSongCardMeta } from "./songRenderer.js";
+import { attachTagAutocomplete } from "./tagAutocomplete.js";
 
 const STATUS_TABS = [
     { key: "pending", label: "Pending" },
@@ -84,8 +85,8 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     const importScanForm = document.getElementById("admin-import-scan-form");
     const importUrlInput = document.getElementById("admin-import-folder-url");
     const importTagsInput = document.getElementById("admin-import-tags");
+    const importSuggestedTagsEl = document.getElementById("admin-import-suggested-tags");
     const importStatusSelect = document.getElementById("admin-import-status");
-    const importAutoCourseInput = document.getElementById("admin-import-auto-course");
     const importScanBtn = document.getElementById("admin-import-scan-btn");
     const importPreviewEl = document.getElementById("admin-import-preview");
     const importSummaryEl = document.getElementById("admin-import-summary");
@@ -153,11 +154,58 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         }, 4000);
     }
 
+    function renderImportSuggestedTags() {
+        if (!importSuggestedTagsEl) return;
+        importSuggestedTagsEl.innerHTML = "";
+        const currentTags = new Set(
+            (importTagsInput?.value || "")
+                .split(",")
+                .map((t) => t.trim().toLowerCase())
+                .filter(Boolean),
+        );
+
+        allTags.forEach((tagObj) => {
+            const tag = typeof tagObj === "string" ? tagObj : tagObj?.name;
+            if (!tag) return;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            const isActive = currentTags.has(tag.toLowerCase());
+            btn.className = `px-2.5 py-1 rounded text-[11px] font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                isActive
+                    ? "bg-primary/20 text-primary border-primary/40"
+                    : "bg-white/5 text-white/60 border-white/10 hover:bg-white/10"
+            }`;
+            btn.textContent = tag;
+            btn.addEventListener("click", () => {
+                const list = (importTagsInput?.value || "")
+                    .split(",")
+                    .map((t) => t.trim())
+                    .filter(Boolean);
+                const idx = list.findIndex((t) => t.toLowerCase() === tag.toLowerCase());
+                if (idx >= 0) {
+                    list.splice(idx, 1);
+                } else {
+                    list.push(tag);
+                }
+                if (importTagsInput) {
+                    importTagsInput.value = list.join(", ");
+                }
+                renderImportSuggestedTags();
+            });
+            importSuggestedTagsEl.appendChild(btn);
+        });
+    }
+
+    attachTagAutocomplete(importTagsInput, {
+        getTags: () => allTags.map((t) => (typeof t === "string" ? t : t.name)).filter(Boolean),
+        onChange: renderImportSuggestedTags,
+    });
+    importTagsInput?.addEventListener("input", renderImportSuggestedTags);
+
     function resetImportModal() {
         lastScannedPayload = null;
         lastPreviewItems = [];
         importScanForm?.reset();
-        if (importAutoCourseInput) importAutoCourseInput.checked = true;
         if (importStatusSelect) importStatusSelect.value = "pending";
         importPreviewEl?.classList.add("hidden");
         importWarningsEl?.classList.add("hidden");
@@ -167,11 +215,16 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             importConfirmBtn.disabled = true;
             importConfirmBtn.textContent = "Import Tracks";
         }
+        renderImportSuggestedTags();
     }
 
-    importFolderBtn?.addEventListener("click", () => {
+    importFolderBtn?.addEventListener("click", async () => {
         resetImportModal();
         importDialog?.showModal();
+        if (allTags.length === 0) {
+            await loadTags();
+            renderImportSuggestedTags();
+        }
     });
 
     function collectPreviewTitleSet() {
@@ -226,7 +279,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             .split(",")
             .map((t) => t.trim())
             .filter(Boolean);
-        const autoCourseTags = importAutoCourseInput?.checked ?? true;
+        const autoCourseTags = false;
         const targetStatus = importStatusSelect?.value === "approved" ? "approved" : "pending";
 
         if (importScanBtn) {

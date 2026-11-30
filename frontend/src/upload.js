@@ -2,6 +2,7 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiUploadWithProgress } from "./a
 import { showToast } from "./auth.js";
 import { measureBlobLoudness } from "./loudness.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
+import { attachTagAutocomplete } from "./tagAutocomplete.js";
 
 const DEFAULT_TAGS = [
     "Music Concrete",
@@ -302,6 +303,10 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         throw new Error("Audio processing timed out. Check My Tracks shortly.");
     }
 
+    attachTagAutocomplete(tagsInput, {
+        getTags: () => availableTags,
+        onChange: renderSuggestedTagButtons,
+    });
     tagsInput?.addEventListener("input", renderSuggestedTagButtons);
     tabFileBtn?.addEventListener("click", () => setSourceType("file"));
     tabGdriveBtn?.addEventListener("click", () => setSourceType("gdrive"));
