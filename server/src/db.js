@@ -725,9 +725,13 @@ export function createDb(dbPath) {
                 baseRows = baseRows.filter((r) => r.user_id === uid);
             }
 
+            const totalApproved = baseRows.length;
+            const allFeaturedRows = baseRows.filter((r) => Boolean(r.featured));
+            const facetSourceRows = featured ? allFeaturedRows : baseRows;
+
             const facetTagSet = new Set();
             const facetYearSet = new Set();
-            for (const row of baseRows) {
+            for (const row of facetSourceRows) {
                 for (const t of parseJsonSafe(row.tags_json, [])) {
                     const clean = String(t || "").trim();
                     if (clean) facetTagSet.add(clean);
@@ -738,21 +742,20 @@ export function createDb(dbPath) {
                 }
             }
             const facets = {
-                totalApproved: baseRows.length,
+                totalApproved,
+                totalFeatured: allFeaturedRows.length,
                 tags: Array.from(facetTagSet).sort((a, b) => a.localeCompare(b)),
                 years: Array.from(facetYearSet).sort((a, b) => b - a),
             };
 
             let filtered = baseRows;
             if (featured) {
-                filtered = filtered
-                    .filter((r) => Boolean(r.featured))
-                    .sort((a, b) => {
-                        const timeA = a.featured_at || a.created_at || "";
-                        const timeB = b.featured_at || b.created_at || "";
-                        if (timeB !== timeA) return timeB.localeCompare(timeA);
-                        return b.id - a.id;
-                    });
+                filtered = [...allFeaturedRows].sort((a, b) => {
+                    const timeA = a.featured_at || a.created_at || "";
+                    const timeB = b.featured_at || b.created_at || "";
+                    if (timeB !== timeA) return timeB.localeCompare(timeA);
+                    return b.id - a.id;
+                });
             }
 
             const normalizedTags = (Array.isArray(tags) ? tags : [])

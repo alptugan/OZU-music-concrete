@@ -2,6 +2,7 @@ import { lra, lufs, truepeak } from "@audio/loudness";
 
 export const TARGET_LUFS = -14.0;
 export const LIMITER_CEILING_DB = -1.0;
+export const LIMITER_CEILING_LINEAR = Math.pow(10, LIMITER_CEILING_DB / 20);
 export const MAX_BOOST_DB = 24.0;
 export const MIN_GAIN_DB = -24.0;
 
@@ -106,4 +107,45 @@ export function computeLufsAdjustment({ lufsIntegrated, truePeakDb = null, targe
         hasMeasurement: true,
         label: formatGainDb(gainDb),
     };
+}
+
+/**
+ * Transform peak-normalized waveform bars [0..1] to reflect raw vs LUFS-normalized
+ * amplitude (with -1.0 dBTP limiter ceiling when normalization is active).
+ */
+export function transformPeaksForLufs(
+    peaks,
+    { lufsIntegrated = null, truePeakDb = null, enabled = true, targetLufs = TARGET_LUFS } = {},
+) {
+    if (!Array.isArray(peaks) || peaks.length === 0) return [];
+    if (!Number.isFinite(lufsIntegrated)) return peaks.slice();
+
+    let maxAbs = 0;
+    for (let i = 0; i < peaks.length; i++) {
+        const val = Math.abs(Number(peaks[i]) || 0);
+        if (val > maxAbs) maxAbs = val;
+    }
+    if (maxAbs <= 0) return peaks.slice();
+
+    const adj = computeLufsAdjustment({ lufsIntegrated, truePeakDb, targetLufs });
+    const rawPeakLinear = Number.isFinite(truePeakDb)
+        ? Math.max(0.08, Math.min(1.0, Math.pow(10, truePeakDb / 20)))
+        : LIMITER_CEILING_LINEAR;
+
+    return peaks.map((p) => {
+        const rawNum = Number(p) || 0;
+        const sign = rawNum < 0 ? -1 : 1;
+        const normalized = Math.abs(rawNum) / maxAbs;
+        const rawVal = normalized * rawPeakLinear;
+
+        if (!enabled) {
+            return sign * Math.min(1.0, rawVal);
+        }
+
+        const boosted = rawVal * adj.linearGain;
+        const out = adj.needsLimiter
+            ? Math.min(LIMITER_CEILING_LINEAR, boosted)
+            : Math.min(1.0, boosted);
+        return sign * out;
+    });
 }

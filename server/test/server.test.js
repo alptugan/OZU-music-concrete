@@ -802,6 +802,14 @@ test("feed pagination, year facets filtering, and admin featured track curation"
         lufsConfirmed: 1,
     });
 
+    const tProcessing = db.createTrack({
+        userId: student.id,
+        artistName: "Archive Student",
+        title: "Still Processing",
+        year: 2026,
+        tags: ["Synthesis"],
+    });
+
     // Pagination + facets
     const page1 = await fetch(`${baseUrl}/api/tracks?limit=1&offset=0`).then((r) => r.json());
     assert.equal(page1.tracks.length, 1);
@@ -822,15 +830,27 @@ test("feed pagination, year facets filtering, and admin featured track curation"
     assert.equal(year2020.tracks.length, 1);
     assert.equal(year2020.tracks[0].id, t1.id);
 
-    // Featuring a pending track is rejected
-    const badFeatureRes = await fetch(`${baseUrl}/api/admin/tracks/${tPending.id}/featured`, {
+    // Featuring an unprocessed track without stream_key is rejected
+    const badFeatureRes = await fetch(`${baseUrl}/api/admin/tracks/${tProcessing.id}/featured`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
         body: JSON.stringify({ featured: true }),
     });
     assert.equal(badFeatureRes.status, 400);
 
-    // Featuring an approved track succeeds and appears in featured feed & admin featured tab
+    // Featuring a processed pending track automatically approves AND features it
+    const autoApproveFeatureRes = await fetch(`${baseUrl}/api/admin/tracks/${tPending.id}/featured`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ featured: true }),
+    });
+    assert.equal(autoApproveFeatureRes.status, 200);
+    const autoApproveData = await autoApproveFeatureRes.json();
+    assert.equal(autoApproveData.autoApproved, true);
+    assert.equal(autoApproveData.track.status, "approved");
+    assert.equal(autoApproveData.track.featured, true);
+
+    // Featuring an approved track succeeds and appears in featured feed with scoped facets
     const okFeatureRes = await fetch(`${baseUrl}/api/admin/tracks/${t1.id}/featured`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },
@@ -838,20 +858,32 @@ test("feed pagination, year facets filtering, and admin featured track curation"
     });
     assert.equal(okFeatureRes.status, 200);
     const okFeatureData = await okFeatureRes.json();
+    assert.equal(okFeatureData.autoApproved, false);
     assert.equal(okFeatureData.track.featured, true);
 
     const publicFeatured = await fetch(`${baseUrl}/api/tracks?featured=1`).then((r) => r.json());
-    assert.equal(publicFeatured.tracks.length, 1);
-    assert.equal(publicFeatured.tracks[0].id, t1.id);
+    assert.equal(publicFeatured.tracks.length, 2);
+    assert.equal(publicFeatured.facets.totalFeatured, 2);
+    assert.equal(publicFeatured.facets.totalApproved, 3);
+    assert.deepEqual(publicFeatured.facets.years, [2026, 2020]);
+    assert.deepEqual(publicFeatured.facets.tags, ["Acousmatic", "Soundscape"]);
+
+    const featuredFiltered = await fetch(`${baseUrl}/api/tracks?featured=1&years=2020`).then((r) => r.json());
+    assert.equal(featuredFiltered.tracks.length, 1);
+    assert.equal(featuredFiltered.tracks[0].id, t1.id);
 
     const adminFeatured = await fetch(`${baseUrl}/api/admin/tracks?status=featured`, {
         headers: { Cookie: adminCookie },
     }).then((r) => r.json());
-    assert.equal(adminFeatured.counts.featured, 1);
-    assert.equal(adminFeatured.tracks.length, 1);
-    assert.equal(adminFeatured.tracks[0].id, t1.id);
+    assert.equal(adminFeatured.counts.featured, 2);
+    assert.equal(adminFeatured.tracks.length, 2);
 
-    // Rejecting a featured track clears featured flag
+    // Rejecting featured tracks clears featured flag
+    await fetch(`${baseUrl}/api/admin/tracks/${tPending.id}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ note: "Needs revision" }),
+    });
     const rejectRes = await fetch(`${baseUrl}/api/admin/tracks/${t1.id}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: adminCookie },

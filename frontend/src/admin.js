@@ -554,19 +554,22 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                         ? `<button type="button" data-admin-approve="${track.id}" class="px-3 py-1.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30 text-xs font-bold uppercase tracking-wider cursor-pointer">Approve</button>`
                         : "";
 
-                const featureBtn =
-                    track.status === "approved"
-                        ? `<button type="button" data-admin-feature="${track.id}" title="${
-                              track.featured ? "Remove from Featured showcase" : "Add to Featured showcase"
-                          }" class="inline-flex items-center gap-1 px-3 py-1.5 rounded border text-xs font-bold uppercase tracking-wider cursor-pointer ${
-                              track.featured
-                                  ? "bg-primary text-black border-primary hover:brightness-110"
-                                  : "bg-white/5 text-white/75 border-white/10 hover:bg-white/10"
-                          }">
-                               <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' ${track.featured ? 1 : 0};">star</span>
-                               <span>${track.featured ? "Featured" : "Feature"}</span>
-                           </button>`
-                        : "";
+                const canFeature = Boolean(track.streamUrl) && track.status !== "processing" && track.status !== "failed";
+                const featureBtnTitle = track.featured
+                    ? "Remove from Featured showcase"
+                    : track.status !== "approved"
+                      ? "Approve and add to Featured showcase"
+                      : "Add to Featured showcase";
+                const featureBtn = canFeature
+                    ? `<button type="button" data-admin-feature="${track.id}" title="${featureBtnTitle}" class="inline-flex items-center gap-1 px-3 py-1.5 rounded border text-xs font-bold uppercase tracking-wider cursor-pointer ${
+                          track.featured
+                              ? "bg-primary text-black border-primary hover:brightness-110"
+                              : "bg-white/5 text-white/75 border-white/10 hover:bg-white/10"
+                      }">
+                           <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' ${track.featured ? 1 : 0};">star</span>
+                           <span>${track.featured ? "Featured" : "Feature"}</span>
+                       </button>`
+                    : "";
 
                 const rejectBtn =
                     track.status !== "rejected" && track.status !== "processing"
@@ -988,29 +991,43 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             const track = currentTracks.find((t) => t.id === id);
             if (!track) return;
             const nextFeatured = !track.featured;
+            const wasNotApproved = track.status !== "approved";
             featureBtn.disabled = true;
             try {
                 const res = await apiPatch(`/api/admin/tracks/${id}/featured`, { featured: nextFeatured });
                 const isNowFeatured = Boolean(res?.track?.featured);
                 track.featured = isNowFeatured;
-                showToast(isNowFeatured ? "Added to Featured." : "Removed from Featured.", isNowFeatured ? "success" : "info");
+                const autoApproved = Boolean(res?.autoApproved) || (wasNotApproved && isNowFeatured);
 
-                if (activeStatus === "featured" && !isNowFeatured) {
+                if (autoApproved) {
+                    showToast("Track approved and added to Featured.", "success");
+                    userTracksCache.clear();
                     await loadQueue();
                 } else {
-                    featureBtn.className = `inline-flex items-center gap-1 px-3 py-1.5 rounded border text-xs font-bold uppercase tracking-wider cursor-pointer ${
-                        isNowFeatured
-                            ? "bg-primary text-black border-primary hover:brightness-110"
-                            : "bg-white/5 text-white/75 border-white/10 hover:bg-white/10"
-                    }`;
-                    featureBtn.title = isNowFeatured ? "Remove from Featured showcase" : "Add to Featured showcase";
-                    const icon = featureBtn.querySelector(".material-symbols-outlined");
-                    if (icon) icon.style.fontVariationSettings = `'FILL' ${isNowFeatured ? 1 : 0}`;
-                    const label = featureBtn.querySelector("span:last-child");
-                    if (label) label.textContent = isNowFeatured ? "Featured" : "Feature";
+                    showToast(
+                        isNowFeatured ? "Added to Featured." : "Removed from Featured.",
+                        isNowFeatured ? "success" : "info",
+                    );
 
-                    const countsRes = await apiGet(`/api/admin/tracks?status=${encodeURIComponent(activeStatus)}`).catch(() => null);
-                    if (countsRes?.counts) renderStatusTabs(countsRes.counts);
+                    if (activeStatus === "featured" && !isNowFeatured) {
+                        await loadQueue();
+                    } else {
+                        featureBtn.className = `inline-flex items-center gap-1 px-3 py-1.5 rounded border text-xs font-bold uppercase tracking-wider cursor-pointer ${
+                            isNowFeatured
+                                ? "bg-primary text-black border-primary hover:brightness-110"
+                                : "bg-white/5 text-white/75 border-white/10 hover:bg-white/10"
+                        }`;
+                        featureBtn.title = isNowFeatured ? "Remove from Featured showcase" : "Add to Featured showcase";
+                        const icon = featureBtn.querySelector(".material-symbols-outlined");
+                        if (icon) icon.style.fontVariationSettings = `'FILL' ${isNowFeatured ? 1 : 0}`;
+                        const label = featureBtn.querySelector("span:last-child");
+                        if (label) label.textContent = isNowFeatured ? "Featured" : "Feature";
+
+                        const countsRes = await apiGet(`/api/admin/tracks?status=${encodeURIComponent(activeStatus)}`).catch(
+                            () => null,
+                        );
+                        if (countsRes?.counts) renderStatusTabs(countsRes.counts);
+                    }
                 }
                 onArchiveChanged?.();
             } catch (err) {

@@ -1,6 +1,12 @@
 import WaveSurfer from "wavesurfer.js";
 import Hover from "wavesurfer.js/dist/plugins/hover.esm.js";
-import { computeLufsAdjustment, LIMITER_CEILING_DB, measureBlobLoudness, TARGET_LUFS } from "./loudness.js";
+import {
+    computeLufsAdjustment,
+    LIMITER_CEILING_DB,
+    measureBlobLoudness,
+    TARGET_LUFS,
+    transformPeaksForLufs,
+} from "./loudness.js";
 
 // Store all active wavesurfer instances keyed by song id
 const players = new Map();
@@ -240,8 +246,48 @@ async function ensureClientLufsMeasurement(playerData) {
         playerData.lufsMeasuring = false;
         if (players.has(playerData.song.id)) {
             applyLufsGain(playerData, { immediate: false });
+            if (playerData.lufsMeasured !== null) {
+                updateWaveformForLufs(playerData);
+            }
         }
     }
+}
+
+function updateWaveformForLufs(playerData) {
+    if (!playerData) return;
+    if (playerData.container) {
+        playerData.container.dataset.lufsMode = playerData.lufsEnabled ? "normalized" : "raw";
+    }
+    if (!playerData.ws || !Array.isArray(playerData.basePeaks) || playerData.basePeaks.length === 0) {
+        return;
+    }
+
+    const transformed = transformPeaksForLufs(playerData.basePeaks, {
+        lufsIntegrated: playerData.lufsMeasured,
+        truePeakDb: playerData.truePeakMeasured,
+        enabled: playerData.lufsEnabled,
+    });
+    const duration = getEffectiveDuration(playerData.song, playerData.ws) || 1;
+    playerData.ws.setOptions({
+        normalize: false,
+        peaks: [transformed],
+        duration,
+    });
+
+    // WaveSurfer v7 setOptions updates decodedData, while renderer.setOptions re-renders stale audioData.
+    // Re-rendering decodedData updates renderer.audioData so resizes preserve the active LUFS waveform.
+    const decoded = playerData.ws.getDecodedData?.();
+    const renderer = playerData.ws.getRenderer?.() || playerData.ws.renderer;
+    const syncProgress = () => {
+        if (playerData.playheadVisible || playerData.currentRatio > 0) {
+            renderer?.renderProgress?.(playerData.currentRatio, playerData.ws.isPlaying());
+            playerData.syncPlayhead?.(playerData.currentRatio, playerData.playheadVisible);
+        }
+    };
+    if (decoded && renderer?.render) {
+        Promise.resolve(renderer.render(decoded)).then(syncProgress);
+    }
+    syncProgress();
 }
 
 /**
@@ -422,6 +468,13 @@ function attachPlayerEvents(playerData, song, container, audioEl) {
         if (durationEl && Number.isFinite(duration) && duration > 0 && !(song.duration > 0)) {
             durationEl.textContent = formatTime(duration);
         }
+        if (!playerData.basePeaks) {
+            const exported = ws.exportPeaks?.({ channels: 1, maxLength: 800, precision: 4 })?.[0];
+            if (Array.isArray(exported) && exported.length > 0) {
+                playerData.basePeaks = exported;
+                updateWaveformForLufs(playerData);
+            }
+        }
     });
 
     ws.on("seeking", (currentTime) => {
@@ -492,7 +545,7 @@ function showError(songId, message, container) {
     container.style.opacity = "0.5";
 }
 
-function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl) {
+function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl, initialPeaks = null) {
     const opts = {
         container,
         waveColor: waveGradient,
@@ -503,7 +556,7 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
         height: 80,
         cursorWidth: 0,
         dragToSeek: true,
-        normalize: true,
+        normalize: false,
         sampleRate: 44100,
         media: mediaEl,
         plugins: [
@@ -518,8 +571,15 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
         ],
     };
 
-    if (Array.isArray(song.peaks) && song.peaks.length > 0) {
-        opts.peaks = [song.peaks];
+    const resolvedPeaks =
+        Array.isArray(initialPeaks) && initialPeaks.length > 0
+            ? initialPeaks
+            : Array.isArray(song.peaks) && song.peaks.length > 0
+              ? song.peaks
+              : null;
+
+    if (resolvedPeaks) {
+        opts.peaks = [resolvedPeaks];
         if (Number.isFinite(song.duration) && song.duration > 0) {
             opts.duration = song.duration;
         }
@@ -548,6 +608,14 @@ export function initPlayer(song, waveformSelector) {
     const { waveGradient, progressGradient } = createGradients(ctx, 150);
 
     const hasPrecomputedPeaks = Array.isArray(song.peaks) && song.peaks.length > 0;
+    const initialPeaks = hasPrecomputedPeaks
+        ? transformPeaksForLufs(song.peaks, {
+              lufsIntegrated: song.lufs,
+              truePeakDb: song.truePeak,
+              enabled: true,
+          })
+        : null;
+    container.dataset.lufsMode = "normalized";
 
     // Stream-only HTML5 audio element
     const audio = new Audio();
@@ -563,6 +631,7 @@ export function initPlayer(song, waveformSelector) {
         progressGradient,
         song,
         hasPrecomputedPeaks ? audio : undefined,
+        initialPeaks,
     );
     if (!hasPrecomputedPeaks) {
         delete baseOpts.media;
@@ -582,6 +651,7 @@ export function initPlayer(song, waveformSelector) {
         audioUrl,
         container,
         card: container.closest(".song-card") || document,
+        basePeaks: hasPrecomputedPeaks ? song.peaks.slice() : null,
         spectrogramRendered: false,
         spectrogramVisible: false,
         spectrogramScale: "logarithmic",
@@ -831,6 +901,7 @@ export function toggleLufsNormalization(songId) {
         ensureClientLufsMeasurement(playerData);
     }
     applyLufsGain(playerData, { immediate: false });
+    updateWaveformForLufs(playerData);
     return playerData.lufsEnabled;
 }
 

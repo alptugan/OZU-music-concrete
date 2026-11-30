@@ -3,8 +3,10 @@ import test from "node:test";
 import {
     computeLufsAdjustment,
     formatGainDb,
+    LIMITER_CEILING_LINEAR,
     measureAudioBufferLoudness,
     TARGET_LUFS,
+    transformPeaksForLufs,
 } from "../../frontend/src/loudness.js";
 
 test("measureAudioBufferLoudness measures BS.1770-4 LUFS and true peak via @audio/loudness", () => {
@@ -82,4 +84,57 @@ test("computeLufsAdjustment computes boost, attenuation, -1 dBTP limiter engagem
     assert.equal(formatGainDb(-0.02), "0.0 dB");
     assert.equal(formatGainDb(5.24), "+5.2 dB");
     assert.equal(formatGainDb(-3.16), "-3.2 dB");
+});
+
+test("transformPeaksForLufs scales raw vs normalized waveforms and enforces -1 dBTP ceiling", () => {
+    // Quiet track (-27.4 LUFS, -6.0 dBTP) boosted to -14 LUFS hits -1.0 dBTP limiter
+    const peaks = [0.25, 0.5, 1.0, -0.5];
+    const rawPeaks = transformPeaksForLufs(peaks, {
+        lufsIntegrated: -27.4,
+        truePeakDb: -6.0,
+        enabled: false,
+    });
+    const normPeaks = transformPeaksForLufs(peaks, {
+        lufsIntegrated: -27.4,
+        truePeakDb: -6.0,
+        enabled: true,
+    });
+
+    const expectedRawMax = Math.pow(10, -6.0 / 20);
+    assert.ok(Math.abs(rawPeaks[2] - expectedRawMax) < 1e-4);
+    assert.ok(rawPeaks[0] < normPeaks[0], "Normalized quiet bar should be visibly taller than raw bar");
+    assert.ok(Math.abs(normPeaks[2] - LIMITER_CEILING_LINEAR) < 1e-5, "Limiter ceiling clamps max bar to -1 dBTP");
+    assert.ok(normPeaks[3] < 0, "Sign of negative peaks is preserved");
+
+    // Quiet body + hot transient: body gets full linear boost while spike clamps at ceiling
+    const dynamicNorm = transformPeaksForLufs([0.15, 1.0], {
+        lufsIntegrated: -24.0,
+        truePeakDb: -3.0,
+        enabled: true,
+    });
+    const dynamicRaw = transformPeaksForLufs([0.15, 1.0], {
+        lufsIntegrated: -24.0,
+        truePeakDb: -3.0,
+        enabled: false,
+    });
+    assert.ok(dynamicNorm[0] > dynamicRaw[0]);
+    assert.ok(Math.abs(dynamicNorm[1] - LIMITER_CEILING_LINEAR) < 1e-5);
+
+    // Loud track (-10.0 LUFS, -0.5 dBTP) attenuates by -4.0 dB when LUFS is ON
+    const loudRaw = transformPeaksForLufs([0.5, 1.0], {
+        lufsIntegrated: -10.0,
+        truePeakDb: -0.5,
+        enabled: false,
+    });
+    const loudNorm = transformPeaksForLufs([0.5, 1.0], {
+        lufsIntegrated: -10.0,
+        truePeakDb: -0.5,
+        enabled: true,
+    });
+    assert.ok(loudNorm[1] < loudRaw[1], "Loud track should visibly attenuate when LUFS normalization is ON");
+
+    // Missing LUFS returns copy untouched
+    const untouched = transformPeaksForLufs(peaks, { lufsIntegrated: null, enabled: true });
+    assert.deepEqual(untouched, peaks);
+    assert.notEqual(untouched, peaks);
 });

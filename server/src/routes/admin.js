@@ -88,12 +88,22 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         }
 
         const nextFeatured = Boolean(req.body?.featured);
-        if (nextFeatured && existing.status !== "approved") {
-            return res.status(400).json({ error: "Only approved tracks can be featured." });
+        let autoApproved = false;
+        if (nextFeatured) {
+            if (!existing.stream_key || existing.status === "processing" || existing.status === "failed") {
+                return res.status(400).json({ error: "Track audio must finish processing before featuring." });
+            }
+            if (existing.status !== "approved") {
+                db.approveTrack(trackId);
+                autoApproved = true;
+            }
         }
 
         const updated = db.setTrackFeatured(trackId, nextFeatured);
-        res.json({ track: db.formatTrack(updated, { includeAdminDetails: true }) });
+        res.json({
+            track: db.formatTrack(updated, { includeAdminDetails: true }),
+            autoApproved,
+        });
     });
 
     router.post("/tracks/:id/retry", (req, res) => {
