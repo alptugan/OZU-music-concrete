@@ -820,6 +820,8 @@ test("feed pagination, year facets filtering, and admin featured track curation"
     assert.equal(page1.nextOffset, 1);
     assert.deepEqual(page1.facets.years, [2026, 2020]);
     assert.deepEqual(page1.facets.tags, ["Pure Tone", "Soundscape"]);
+    assert.deepEqual(page1.facets.tagCounts, { "Pure Tone": 1, Soundscape: 1 });
+    assert.deepEqual(page1.facets.archiveTagCounts, { "Pure Tone": 1, Soundscape: 1 });
 
     const page2 = await fetch(`${baseUrl}/api/tracks?limit=1&offset=1`).then((r) => r.json());
     assert.equal(page2.tracks.length, 1);
@@ -868,6 +870,8 @@ test("feed pagination, year facets filtering, and admin featured track curation"
     assert.equal(publicFeatured.facets.totalApproved, 3);
     assert.deepEqual(publicFeatured.facets.years, [2026, 2020]);
     assert.deepEqual(publicFeatured.facets.tags, ["Acousmatic", "Soundscape"]);
+    assert.deepEqual(publicFeatured.facets.tagCounts, { Acousmatic: 1, Soundscape: 1 });
+    assert.deepEqual(publicFeatured.facets.archiveTagCounts, { Acousmatic: 1, "Pure Tone": 1, Soundscape: 1 });
 
     const featuredFiltered = await fetch(`${baseUrl}/api/tracks?featured=1&years=2020`).then((r) => r.json());
     assert.equal(featuredFiltered.tracks.length, 1);

@@ -105,7 +105,7 @@ body {
     position: relative;
     overflow: hidden;
     cursor: pointer;
-    margin-top: 0.75rem;
+    margin-top: 0;
 }
 
 .waveform-container .hover-overlay {
@@ -283,14 +283,17 @@ body {
 
 .song-card-grid {
     display: grid;
-    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-columns: 56px minmax(0, 1fr);
     grid-template-areas:
         "media header"
+        "media meta"
+        "tags tags"
         "audio audio"
+        "spec spec"
         "transport transport"
         "actions actions";
-    column-gap: 0.875rem;
-    row-gap: 0.5rem;
+    column-gap: 0.75rem;
+    row-gap: 0.35rem;
     align-items: start;
 }
 
@@ -302,8 +305,29 @@ body {
     grid-area: header;
 }
 
+.song-card-tags {
+    grid-area: tags;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    align-items: center;
+}
+
+.song-card-tags.hidden {
+    display: none;
+}
+
+.song-card-meta {
+    grid-area: meta;
+}
+
 .song-card-audio {
     grid-area: audio;
+    align-self: center;
+}
+
+.song-card-spec {
+    grid-area: spec;
 }
 
 .song-card-transport {
@@ -314,7 +338,7 @@ body {
     grid-area: actions;
 }
 
-@container song-card (max-width: 539px) {
+@container song-card (max-width: 559px) {
     .song-card-telemetry {
         width: 100%;
         justify-content: space-between;
@@ -322,28 +346,35 @@ body {
     }
 }
 
-@container song-card (min-width: 540px) {
+@container song-card (min-width: 560px) {
     .song-card-grid {
-        grid-template-columns: 112px minmax(0, 1fr);
+        grid-template-columns: 64px minmax(150px, 200px) minmax(0, 1fr);
         grid-template-areas:
-            "media header"
-            "media audio"
-            "transport transport"
-            "actions actions";
-        column-gap: 1.25rem;
+            "media header tags"
+            "media meta audio"
+            "spec spec spec"
+            "transport transport transport"
+            "actions actions actions";
+        column-gap: 0.875rem;
         row-gap: 0.25rem;
+    }
+
+    .song-card-tags {
+        justify-content: flex-end;
     }
 }
 
 @container song-card (min-width: 720px) {
     .song-card-grid {
-        grid-template-columns: 128px minmax(0, 1fr);
-        grid-template-areas:
-            "media header"
-            "media audio"
-            "media transport"
-            "actions actions";
+        grid-template-columns: 72px minmax(175px, 235px) minmax(0, 1fr);
+        column-gap: 1rem;
     }
+}
+
+/* Cover lightbox backdrop */
+dialog.cover-lightbox-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.92);
+    backdrop-filter: blur(6px);
 }
 
 /* Explicit display helpers so .hidden always overrides inline-flex */

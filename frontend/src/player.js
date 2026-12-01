@@ -545,7 +545,7 @@ function showError(songId, message, container) {
     container.style.opacity = "0.5";
 }
 
-function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl, initialPeaks = null, height = 80) {
+function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl, initialPeaks = null, height = 52) {
     const opts = {
         container,
         waveColor: waveGradient,
@@ -592,7 +592,7 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
  * Initialize a WaveSurfer player for a song.
  * Uses precomputed peaks + HTML5 <audio> streaming for instant playback without full-file download.
  */
-export function initPlayer(song, waveformSelector, { height = 80 } = {}) {
+export function initPlayer(song, waveformSelector, { height = 52 } = {}) {
     const container = document.querySelector(waveformSelector);
     if (!container) return null;
 

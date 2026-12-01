@@ -65,6 +65,7 @@
                     <h1 class="font-headline text-[clamp(2rem,4vw+1rem,3.75rem)] font-black tracking-tighter mb-4 text-white uppercase text-balance leading-[1.02]">
                         Featured Works</h1>
                     <p class="text-on-surface-variant max-w-2xl text-base sm:text-lg leading-relaxed">Selected compositions, field recordings, and electroacoustic studies curated from Özyeğin University's COD sound archive.</p>
+                    <p id="featured-archive-summary" class="hidden mt-3 text-xs sm:text-sm text-white/60 leading-relaxed max-w-3xl"></p>
                 </div>
                 <button type="button" data-nav="feed"
                     class="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white cursor-pointer flex-shrink-0">
@@ -76,7 +77,7 @@
             <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_272px] xl:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
                 <!-- Left Column: Featured Track List -->
                 <div class="min-w-0 order-2 lg:order-1">
-                    <div id="featured-track-list" class="flex flex-col gap-5"></div>
+                    <div id="featured-track-list" class="flex flex-col gap-3.5"></div>
 
                     <div id="featured-loading" class="text-center py-20">
                         <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
@@ -189,7 +190,7 @@
             <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_272px] xl:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
                 <!-- Left Column: Song List -->
                 <div class="min-w-0 order-2 lg:order-1">
-                    <div id="song-list" class="flex flex-col gap-5"></div>
+                    <div id="song-list" class="flex flex-col gap-3.5"></div>
 
                     <div id="song-list-loading" class="text-center py-20">
                         <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
@@ -736,6 +737,21 @@
             </div>
             <button type="submit" class="px-4 py-2 rounded-md bg-primary text-black text-xs font-bold uppercase tracking-wider cursor-pointer">Sign In</button>
         </form>
+    </dialog>
+
+    <!-- Cover Thumbnail Lightbox -->
+    <dialog id="cover-lightbox-dialog" class="cover-lightbox-dialog p-0 m-0 max-w-none max-h-none w-screen h-dvh bg-transparent border-0" aria-label="Track cover preview">
+        <div id="cover-lightbox-backdrop" class="w-full h-full flex flex-col items-center justify-center p-6 sm:p-10 cursor-zoom-out relative">
+            <button id="cover-lightbox-close" type="button" aria-label="Close cover preview"
+                class="absolute top-5 right-5 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white inline-flex items-center justify-center cursor-pointer transition-colors">
+                <span class="material-symbols-outlined">close</span>
+            </button>
+            <img id="cover-lightbox-img" src="/covers/cover-default.png" alt="Track cover preview" class="max-w-[90vw] max-h-[78vh] w-auto h-auto object-contain rounded-xl shadow-2xl border border-white/10 cursor-default" />
+            <div class="mt-4 text-center max-w-lg px-4 cursor-default">
+                <p id="cover-lightbox-title" class="font-headline font-bold text-base sm:text-lg text-white"></p>
+                <p id="cover-lightbox-artist" class="text-xs sm:text-sm text-white/60 mt-0.5"></p>
+            </div>
+        </div>
     </dialog>
 
     <!-- Toast Container -->

@@ -729,13 +729,30 @@ export function createDb(dbPath) {
             const allFeaturedRows = baseRows.filter((r) => Boolean(r.featured));
             const facetSourceRows = featured ? allFeaturedRows : baseRows;
 
-            const facetTagSet = new Set();
+            const countTagsForRows = (sourceRows) => {
+                const counts = Object.create(null);
+                const canonicalName = new Map();
+                for (const row of sourceRows) {
+                    const seenInTrack = new Set();
+                    for (const t of parseJsonSafe(row.tags_json, [])) {
+                        const clean = String(t || "").trim();
+                        if (!clean) continue;
+                        const key = clean.toLowerCase();
+                        if (seenInTrack.has(key)) continue;
+                        seenInTrack.add(key);
+                        const label = canonicalName.get(key) || clean;
+                        if (!canonicalName.has(key)) canonicalName.set(key, label);
+                        counts[label] = (counts[label] || 0) + 1;
+                    }
+                }
+                return counts;
+            };
+
+            const archiveTagCounts = countTagsForRows(baseRows);
+            const tagCounts = featured ? countTagsForRows(facetSourceRows) : archiveTagCounts;
+
             const facetYearSet = new Set();
             for (const row of facetSourceRows) {
-                for (const t of parseJsonSafe(row.tags_json, [])) {
-                    const clean = String(t || "").trim();
-                    if (clean) facetTagSet.add(clean);
-                }
                 const yr = Number(row.year);
                 if (Number.isInteger(yr) && yr >= 1900 && yr <= 2100) {
                     facetYearSet.add(yr);
@@ -744,7 +761,9 @@ export function createDb(dbPath) {
             const facets = {
                 totalApproved,
                 totalFeatured: allFeaturedRows.length,
-                tags: Array.from(facetTagSet).sort((a, b) => a.localeCompare(b)),
+                tags: Object.keys(tagCounts).sort((a, b) => a.localeCompare(b)),
+                tagCounts,
+                archiveTagCounts,
                 years: Array.from(facetYearSet).sort((a, b) => b - a),
             };
 

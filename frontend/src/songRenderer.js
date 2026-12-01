@@ -36,7 +36,7 @@ export async function fetchPublicTracksPage(params = {}) {
         total: data.total ?? (data.tracks || []).length,
         hasMore: Boolean(data.hasMore),
         nextOffset: data.nextOffset ?? (data.tracks || []).length,
-        facets: data.facets || { totalApproved: 0, tags: [], years: [] },
+        facets: data.facets || { totalApproved: 0, totalFeatured: 0, tags: [], tagCounts: {}, archiveTagCounts: {}, years: [] },
     };
 }
 
@@ -62,20 +62,32 @@ export function extractAllTags(songs) {
 }
 
 /**
- * Render tag filter buttons in the sidebar.
+ * Render tag filter buttons in the sidebar with optional low-opacity track counts.
  */
-export function renderTagFilters(tags, container, onTagClick, activeTags = new Set()) {
+export function renderTagFilters(tags, container, onTagClick, activeTags = new Set(), tagCounts = null) {
     container.innerHTML = "";
     const activeLower = new Set(Array.from(activeTags || []).map((t) => String(t).toLowerCase()));
     tags.forEach((tag) => {
         const isActive = activeLower.has(String(tag).toLowerCase());
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = `tag-btn px-4 py-2 bg-white/5 hover:bg-white/10 text-white/70 text-xs font-bold rounded-md transition-all border border-white/10 uppercase tracking-wider cursor-pointer${
+        btn.className = `tag-btn inline-flex items-center px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/70 text-xs font-bold rounded-md transition-all border border-white/10 uppercase tracking-wider cursor-pointer${
             isActive ? " active" : ""
         }`;
-        btn.textContent = tag;
         btn.dataset.tag = tag;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = tag;
+        btn.appendChild(nameSpan);
+
+        const count = tagCounts && typeof tagCounts[tag] === "number" ? tagCounts[tag] : null;
+        if (count !== null) {
+            const countSpan = document.createElement("span");
+            countSpan.className = "ml-1.5 font-mono tabular-nums opacity-45 font-normal";
+            countSpan.textContent = `(${count})`;
+            btn.appendChild(countSpan);
+        }
+
         btn.addEventListener("click", () => {
             btn.classList.toggle("active");
             onTagClick(tag, btn.classList.contains("active"));
@@ -137,7 +149,7 @@ export function renderSongCard(song, container, options = {}) {
 
     const article = document.createElement("article");
     article.className =
-        "song-card group relative bg-surface-container-low p-4 sm:p-5 rounded-xl border border-white/5";
+        "song-card group relative bg-surface-container-low p-3 sm:p-3.5 rounded-xl border border-white/5";
     article.dataset.songId = song.id;
     article.dataset.title = (song.title || "").toLowerCase();
     article.dataset.artist = (song.artist || "").toLowerCase();
@@ -147,13 +159,13 @@ export function renderSongCard(song, container, options = {}) {
     const tagsHtml = tagsArray
         .map(
             (tag) =>
-                `<span class="px-2 py-0.5 bg-surface-container-highest text-primary text-[10px] uppercase tracking-wider font-bold rounded">${escapeHtml(tag)}</span>`,
+                `<span class="px-1.5 py-0.5 bg-surface-container-highest text-primary text-[9px] uppercase tracking-wider font-bold rounded whitespace-nowrap">${escapeHtml(tag)}</span>`,
         )
         .join("");
 
     const artistEl = song.userId
-        ? `<button type="button" data-artist-user-id="${song.userId}" class="text-sm text-on-surface-variant hover:text-primary transition-colors text-left cursor-pointer underline-offset-4 hover:underline">${escapeHtml(song.artist)}</button>`
-        : `<p class="text-sm text-on-surface-variant">${escapeHtml(song.artist)}</p>`;
+        ? `<button type="button" data-artist-user-id="${song.userId}" data-card-artist class="text-xs text-on-surface-variant hover:text-primary transition-colors text-left cursor-pointer underline-offset-4 hover:underline truncate max-w-full">${escapeHtml(song.artist)}</button>`
+        : `<span data-card-artist class="text-xs text-on-surface-variant truncate">${escapeHtml(song.artist)}</span>`;
 
     const canPlay = Boolean(song.streamUrl) && song.status !== "processing" && song.status !== "failed";
     const initialLufsAdj = computeLufsAdjustment({
@@ -176,12 +188,12 @@ export function renderSongCard(song, container, options = {}) {
     }
     const isHotPeak = typeof song.truePeak === "number" && song.truePeak > -0.1;
     const warnIconHtml = lufsOutOfRange
-        ? `<span class="material-symbols-outlined text-[14px] leading-none text-amber-400" aria-label="Loudness outside target range">warning</span>`
+        ? `<span class="material-symbols-outlined text-[13px] leading-none text-amber-400" aria-label="Loudness outside target range">warning</span>`
         : "";
     const lufsBadgeHtml = hasLufs
-        ? `<span title="${escapeHtml(lufsParts.join(" · "))}" class="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-surface-container-highest border ${
+        ? `<span title="${escapeHtml(lufsParts.join(" · "))}" class="inline-flex items-center gap-1 h-7 px-2 rounded-md bg-surface-container-highest border ${
               lufsOutOfRange || isHotPeak ? "border-amber-500/40 text-amber-300" : "border-white/10 text-white/70"
-          } text-[11px] font-mono whitespace-nowrap tabular-nums">${warnIconHtml}<span>${song.lufs.toFixed(1)} LUFS</span></span>`
+          } text-[10px] font-mono whitespace-nowrap tabular-nums">${warnIconHtml}<span>${song.lufs.toFixed(1)} LUFS</span></span>`
         : "";
 
     const waveformSection = canPlay
@@ -189,39 +201,47 @@ export function renderSongCard(song, container, options = {}) {
         <div id="${idPrefix}waveform-${song.id}" class="waveform-container">
           <div class="hover-overlay"></div>
         </div>
-        <div id="${idPrefix}spectrogram-wrapper-${song.id}" class="spectrogram-wrapper">
-          <div id="${idPrefix}spectrogram-${song.id}" class="spectrogram-container"></div>
-        </div>
-        <div id="${idPrefix}error-${song.id}" class="hidden text-red-400 text-xs mt-2 px-1"></div>
+        <div id="${idPrefix}error-${song.id}" class="hidden text-red-400 text-xs mt-1.5 px-1"></div>
       `
         : song.status === "processing"
-          ? `<div class="mt-4 p-4 rounded-md bg-surface-container border border-white/5 flex items-center gap-3 text-sm text-on-surface-variant">
-               <span class="material-symbols-outlined text-primary animate-spin">progress_activity</span>
+          ? `<div class="p-2.5 rounded-md bg-surface-container border border-white/5 flex items-center gap-2 text-xs text-on-surface-variant">
+               <span class="material-symbols-outlined text-base text-primary animate-spin">progress_activity</span>
                <span>Transcoding audio stream &amp; generating waveform peaks…</span>
              </div>`
-          : `<div class="mt-4 p-4 rounded-md bg-red-500/10 border border-red-500/20 text-sm text-red-300">
+          : `<div class="p-2.5 rounded-md bg-red-500/10 border border-red-500/20 text-xs text-red-300">
                ${escapeHtml(song.errorMessage || "Audio processing failed.")}
              </div>`;
 
+    const spectrogramSection = canPlay
+        ? `
+        <div class="song-card-spec min-w-0">
+          <div id="${idPrefix}spectrogram-wrapper-${song.id}" class="spectrogram-wrapper">
+            <div id="${idPrefix}spectrogram-${song.id}" class="spectrogram-container"></div>
+          </div>
+        </div>
+      `
+        : "";
+
     const reviewBanner =
         showStatus && song.status === "rejected" && song.reviewNote
-            ? `<div class="mt-3 p-3 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
+            ? `<div class="mt-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
                  <strong class="uppercase tracking-wider">Instructor Note:</strong> ${escapeHtml(song.reviewNote)}
                </div>`
             : "";
 
     const adminMetaLine = showAdminMeta
-        ? `<div class="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-white/50">
-             ${song.uploaderEmail ? `<span><span class="text-white/30">Email:</span> ${escapeHtml(song.uploaderEmail)}</span>` : ""}
-             <span><span class="text-white/30">Source:</span> ${song.sourceType === "gdrive" ? "Google Drive Import" : "Direct Upload"}</span>
+        ? `<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-white/50">
+             ${song.uploaderEmail ? `<span class="truncate"><span class="text-white/30">Email:</span> ${escapeHtml(song.uploaderEmail)}</span>` : ""}
+             <span><span class="text-white/30">Source:</span> ${song.sourceType === "gdrive" ? "Google Drive" : "Upload"}</span>
            </div>`
         : "";
 
     article.innerHTML = `
     <div class="song-card-grid">
-      <!-- Artwork & Year -->
-      <div class="song-card-media flex flex-col items-start">
-        <div class="relative w-full aspect-square overflow-hidden rounded-lg bg-surface-container-highest border border-white/5">
+      <!-- Clickable Square Artwork -->
+      <div class="song-card-media">
+        <button type="button" data-cover-lightbox aria-label="View ${escapeHtml(song.title)} cover art" title="Click to enlarge cover art"
+          class="block relative w-full aspect-square overflow-hidden rounded-lg bg-surface-container-highest border border-white/10 hover:border-primary/50 transition-colors cursor-zoom-in">
           <img
             data-card-cover
             src="${escapeHtml(coverSrc)}"
@@ -229,68 +249,78 @@ export function renderSongCard(song, container, options = {}) {
             class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
             onerror="this.src='${escapeHtml(defaultCoverUrl)}'"
           />
-        </div>
-        <span data-card-year class="px-2 py-0.5 bg-surface-container-highest text-white/50 text-[11px] font-mono tabular-nums rounded mt-2${song.year ? "" : " hidden"}">${song.year ? escapeHtml(String(song.year)) : ""}</span>
+        </button>
       </div>
 
-      <!-- Track Header & Tags -->
+      <!-- Track Title -->
       <div class="song-card-header min-w-0">
-        <div class="flex items-start gap-2 flex-wrap">
-          <h2 data-card-title class="font-headline text-lg sm:text-xl font-bold tracking-tight leading-snug text-white line-clamp-2 min-w-0">${escapeHtml(song.title)}</h2>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h2 data-card-title title="${escapeHtml(song.title)}" class="font-headline text-[15px] sm:text-base font-bold tracking-tight leading-snug text-white truncate min-w-0">${escapeHtml(song.title)}</h2>
           ${showStatus ? renderStatusBadge(song) : ""}
         </div>
-        <div class="mt-0.5 min-w-0">
-          ${artistEl}
-          ${adminMetaLine}
-        </div>
-        <div data-card-tags class="flex flex-wrap gap-1.5 mt-2${tagsArray.length > 0 ? "" : " hidden"}">
-          ${tagsHtml}
-        </div>
-        <p data-card-description class="text-xs text-on-surface-variant/90 mt-2 line-clamp-2${song.description ? "" : " hidden"}">${song.description ? escapeHtml(song.description) : ""}</p>
       </div>
 
-      <!-- Waveform, Spectrogram & Review Banner -->
+      <!-- Top-Right Tags -->
+      <div data-card-tags class="song-card-tags min-w-0${tagsArray.length > 0 ? "" : " hidden"}">
+        ${tagsHtml}
+      </div>
+
+      <!-- Artist, Year & Notes (left of waveform) -->
+      <div class="song-card-meta min-w-0 flex flex-col justify-center">
+        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+          ${artistEl}
+          <span data-card-year-sep class="text-white/25 text-xs${song.year ? "" : " hidden"}">·</span>
+          <span data-card-year class="text-white/50 text-[11px] font-mono tabular-nums${song.year ? "" : " hidden"}">${song.year ? escapeHtml(String(song.year)) : ""}</span>
+        </div>
+        ${adminMetaLine}
+        <p data-card-description title="${escapeHtml(song.description || "")}" class="text-[11px] text-on-surface-variant/85 mt-1 line-clamp-1${song.description ? "" : " hidden"}">${song.description ? escapeHtml(song.description) : ""}</p>
+      </div>
+
+      <!-- Waveform (beside artist/name) & Review Banner -->
       <div class="song-card-audio min-w-0">
         ${waveformSection}
         ${reviewBanner}
       </div>
 
-      <!-- Studio Transport & Telemetry Bar -->
+      <!-- Full-width expandable Spectrogram -->
+      ${spectrogramSection}
+
+      <!-- Compact Studio Transport & Telemetry Bar -->
       ${
           canPlay
               ? `
-        <div class="song-card-transport flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-3 pt-2.5 border-t border-white/5 min-w-0">
-          <div class="song-card-controls flex flex-wrap items-center gap-2 min-w-0">
+        <div class="song-card-transport flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 mt-2 pt-2 border-t border-white/5 min-w-0">
+          <div class="song-card-controls flex flex-wrap items-center gap-1.5 min-w-0">
             <button data-play-id="${song.id}"
-              class="song-play-btn w-9 h-9 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95 cursor-pointer flex-shrink-0"
+              class="song-play-btn w-8 h-8 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95 cursor-pointer flex-shrink-0"
               aria-label="Play ${escapeHtml(song.title)}">
-              <span class="material-symbols-outlined text-xl" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+              <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
             </button>
             <button data-toggle-id="${song.id}"
-              class="view-toggle-btn studio-pill-btn inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-white/5 border border-white/10 hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+              class="view-toggle-btn studio-pill-btn inline-flex items-center gap-1 h-7 px-2 rounded-md bg-white/5 border border-white/10 hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
               aria-label="Toggle spectrogram view">
-              <span class="material-symbols-outlined text-[16px] leading-none">equalizer</span>
+              <span class="material-symbols-outlined text-[15px] leading-none">equalizer</span>
               <span class="view-label text-[10px] uppercase font-bold tracking-wider">Spectrogram</span>
             </button>
             <div data-spec-scale-group="${song.id}"
-              class="spec-scale-group hidden h-8 rounded-md bg-surface-container-highest border border-white/10 p-0.5 text-[10px] font-bold uppercase tracking-wider flex-shrink-0">
+              class="spec-scale-group hidden h-7 rounded-md bg-surface-container-highest border border-white/10 p-0.5 text-[10px] font-bold uppercase tracking-wider flex-shrink-0">
               <button type="button" data-spec-scale="logarithmic" data-song-id="${song.id}"
-                class="h-full px-2 rounded bg-primary text-black cursor-pointer transition-colors">Log</button>
+                class="h-full px-1.5 rounded bg-primary text-black cursor-pointer transition-colors">Log</button>
               <button type="button" data-spec-scale="linear" data-song-id="${song.id}"
-                class="h-full px-2 rounded text-white/60 hover:text-white cursor-pointer transition-colors">Linear</button>
+                class="h-full px-1.5 rounded text-white/60 hover:text-white cursor-pointer transition-colors">Linear</button>
             </div>
             <button type="button" data-lufs-toggle="${song.id}" aria-pressed="true"
               title="Loudness normalization ON (-14.0 LUFS target, ${escapeHtml(initialLufsAdj.label)}). Click to bypass."
-              class="lufs-toggle-btn studio-pill-btn active inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+              class="lufs-toggle-btn studio-pill-btn active inline-flex items-center gap-1 h-7 px-2 rounded-md border text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
               aria-label="Toggle LUFS loudness adjustment">
-              <span class="material-symbols-outlined text-[16px] leading-none">tune</span>
+              <span class="material-symbols-outlined text-[15px] leading-none">tune</span>
               <span class="lufs-label text-[10px] uppercase font-bold tracking-wider">LUFS</span>
               <span class="lufs-gain-readout text-[10px] font-mono tabular-nums opacity-90">${escapeHtml(initialLufsAdj.label)}</span>
             </button>
           </div>
-          <div class="song-card-telemetry flex items-center gap-2.5 ml-auto text-on-surface-variant whitespace-nowrap tabular-nums">
+          <div class="song-card-telemetry flex items-center gap-2 ml-auto text-on-surface-variant whitespace-nowrap tabular-nums">
             ${lufsBadgeHtml}
-            <div class="h-8 inline-flex items-center gap-1 text-xs font-mono tabular-nums">
+            <div class="h-7 inline-flex items-center gap-1 text-[11px] font-mono tabular-nums">
               <span id="${idPrefix}time-${song.id}">0:00</span>
               <span class="text-white/25">/</span>
               <span id="${idPrefix}duration-${song.id}">${durationText}</span>
@@ -302,7 +332,7 @@ export function renderSongCard(song, container, options = {}) {
       }
 
       <!-- Moderation / Owner Actions Row -->
-      ${actionsHtml ? `<div class="song-card-actions flex items-center gap-2 flex-wrap mt-3 pt-3 border-t border-white/5">${actionsHtml}</div>` : ""}
+      ${actionsHtml ? `<div class="song-card-actions flex items-center gap-2 flex-wrap mt-2 pt-2 border-t border-white/5">${actionsHtml}</div>` : ""}
     </div>
   `;
 
@@ -325,7 +355,15 @@ export function updateSongCardMeta(card, song) {
     card.dataset.tags = (song.tags || []).map((t) => t.toLowerCase()).join(",");
 
     const titleEl = card.querySelector("[data-card-title]");
-    if (titleEl) titleEl.textContent = song.title || "";
+    if (titleEl) {
+        titleEl.textContent = song.title || "";
+        titleEl.title = song.title || "";
+    }
+
+    const coverTrigger = card.querySelector("[data-cover-lightbox]");
+    if (coverTrigger) {
+        coverTrigger.setAttribute("aria-label", `View ${song.title || "track"} cover art`);
+    }
 
     const coverEl = card.querySelector("[data-card-cover]");
     if (coverEl) {
@@ -334,13 +372,16 @@ export function updateSongCardMeta(card, song) {
     }
 
     const yearEl = card.querySelector("[data-card-year]");
+    const yearSepEl = card.querySelector("[data-card-year-sep]");
     if (yearEl) {
         if (song.year) {
             yearEl.textContent = String(song.year);
             yearEl.classList.remove("hidden");
+            yearSepEl?.classList.remove("hidden");
         } else {
             yearEl.textContent = "";
             yearEl.classList.add("hidden");
+            yearSepEl?.classList.add("hidden");
         }
     }
 
@@ -350,7 +391,7 @@ export function updateSongCardMeta(card, song) {
         tagsEl.innerHTML = nextTags
             .map(
                 (tag) =>
-                    `<span class="px-2 py-0.5 bg-surface-container-highest text-primary text-[10px] uppercase tracking-wider font-bold rounded">${escapeHtml(tag)}</span>`,
+                    `<span class="px-1.5 py-0.5 bg-surface-container-highest text-primary text-[9px] uppercase tracking-wider font-bold rounded whitespace-nowrap">${escapeHtml(tag)}</span>`,
             )
             .join("");
         tagsEl.classList.toggle("hidden", nextTags.length === 0);
@@ -360,9 +401,11 @@ export function updateSongCardMeta(card, song) {
     if (descEl) {
         if (song.description) {
             descEl.textContent = song.description;
+            descEl.title = song.description;
             descEl.classList.remove("hidden");
         } else {
             descEl.textContent = "";
+            descEl.title = "";
             descEl.classList.add("hidden");
         }
     }

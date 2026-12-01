@@ -167,6 +167,53 @@ function updateLoadMoreFooter() {
     }
 }
 
+function renderFeaturedArchiveSummary(el, facets) {
+    if (!el) return;
+    const totalApproved = facets?.totalApproved ?? 0;
+    const countMap = facets?.archiveTagCounts || facets?.tagCounts || {};
+    const entries = Object.entries(countMap)
+        .filter(([, count]) => typeof count === "number" && count > 0)
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+    el.innerHTML = "";
+    if (totalApproved <= 0) {
+        el.classList.add("hidden");
+        return;
+    }
+
+    const totalStrong = document.createElement("span");
+    totalStrong.className = "text-white font-semibold tabular-nums";
+    totalStrong.textContent = `${totalApproved} ${totalApproved === 1 ? "track" : "tracks"}`;
+
+    if (entries.length === 0) {
+        el.append("Archive overview: ", totalStrong, " published.");
+        el.classList.remove("hidden");
+        return;
+    }
+
+    el.append("Archive overview: ", totalStrong, " across ");
+    entries.forEach(([tag, count], idx) => {
+        if (idx > 0) {
+            const sep = document.createElement("span");
+            sep.className = "text-white/25 mx-1.5";
+            sep.textContent = "·";
+            el.appendChild(sep);
+        }
+        const tagWrap = document.createElement("span");
+        tagWrap.className = "inline-flex items-baseline gap-1 text-white/80 font-medium";
+        tagWrap.textContent = tag;
+
+        const countSpan = document.createElement("span");
+        countSpan.className = "font-mono tabular-nums text-white/45 font-normal";
+        countSpan.textContent = `(${count})`;
+        tagWrap.appendChild(countSpan);
+
+        el.appendChild(tagWrap);
+    });
+    el.append(".");
+    el.classList.remove("hidden");
+}
+
 async function loadFeatured() {
     const listEl = document.getElementById("featured-track-list");
     const loadingEl = document.getElementById("featured-loading");
@@ -174,6 +221,7 @@ async function loadFeatured() {
     const noResultsEl = document.getElementById("featured-no-results");
     const footerCtaEl = document.getElementById("featured-footer-cta");
     const ctaLabelEl = document.getElementById("featured-cta-label");
+    const summaryEl = document.getElementById("featured-archive-summary");
     const tagFiltersEl = document.getElementById("featured-tag-filters");
     const yearSectionEl = document.getElementById("featured-year-filter-section");
     const yearFiltersEl = document.getElementById("featured-year-filters");
@@ -204,8 +252,16 @@ async function loadFeatured() {
         featuredSongs = page.tracks || [];
         loadingEl?.classList.add("hidden");
 
-        const facets = page.facets || { totalApproved: 0, totalFeatured: featuredSongs.length, tags: [], years: [] };
+        const facets = page.facets || {
+            totalApproved: 0,
+            totalFeatured: featuredSongs.length,
+            tags: [],
+            tagCounts: {},
+            archiveTagCounts: {},
+            years: [],
+        };
         const totalFeatured = facets.totalFeatured ?? featuredSongs.length;
+        renderFeaturedArchiveSummary(summaryEl, facets);
         if (statTracks) statTracks.textContent = String(totalFeatured);
         if (statTags) statTags.textContent = String((facets.tags || []).length);
 
@@ -236,6 +292,7 @@ async function loadFeatured() {
                     loadFeatured();
                 },
                 featuredActiveTags,
+                facets.tagCounts || {},
             );
         }
 
@@ -373,6 +430,7 @@ async function loadFeed({ reset = true } = {}) {
                         loadFeed({ reset: true });
                     },
                     activeTags,
+                    facets.tagCounts || {},
                 );
             }
         }
@@ -883,6 +941,49 @@ async function init() {
                 loadFeatured();
             }
         }, 220);
+    });
+
+    // Global cover thumbnail lightbox
+    const lightboxDialog = document.getElementById("cover-lightbox-dialog");
+    const lightboxBackdrop = document.getElementById("cover-lightbox-backdrop");
+    const lightboxClose = document.getElementById("cover-lightbox-close");
+    const lightboxImg = document.getElementById("cover-lightbox-img");
+    const lightboxTitle = document.getElementById("cover-lightbox-title");
+    const lightboxArtist = document.getElementById("cover-lightbox-artist");
+
+    document.addEventListener("click", (e) => {
+        const trigger = e.target.closest("[data-cover-lightbox]");
+        if (!trigger || !lightboxDialog || !lightboxImg) return;
+
+        const card = trigger.closest(".song-card");
+        const imgEl = trigger.querySelector("[data-card-cover]") || card?.querySelector("[data-card-cover]");
+        const src = imgEl?.getAttribute("src") || "";
+        if (!src) return;
+
+        const titleText = card?.querySelector("[data-card-title]")?.textContent?.trim() || "";
+        const artistText =
+            card?.querySelector("[data-artist-user-id]")?.textContent?.trim() ||
+            card?.querySelector("[data-card-artist]")?.textContent?.trim() ||
+            "";
+
+        lightboxImg.src = src;
+        lightboxImg.alt = titleText ? `${titleText} cover` : "Track cover";
+        if (lightboxTitle) lightboxTitle.textContent = titleText;
+        if (lightboxArtist) {
+            lightboxArtist.textContent = artistText;
+            lightboxArtist.classList.toggle("hidden", !artistText);
+        }
+
+        if (typeof lightboxDialog.showModal === "function") {
+            lightboxDialog.showModal();
+        }
+    });
+
+    lightboxClose?.addEventListener("click", () => lightboxDialog?.close());
+    lightboxBackdrop?.addEventListener("click", (e) => {
+        if (e.target === lightboxBackdrop) {
+            lightboxDialog?.close();
+        }
     });
 
     window.addEventListener("hashchange", () => {
