@@ -167,31 +167,30 @@ function updateLoadMoreFooter() {
     }
 }
 
-function renderFeaturedArchiveSummary(el, facets) {
+function renderTagOverviewSummary(el, { label = "Archive overview", total = 0, tagCounts = {} } = {}) {
     if (!el) return;
-    const totalApproved = facets?.totalApproved ?? 0;
-    const countMap = facets?.archiveTagCounts || facets?.tagCounts || {};
+    const countMap = tagCounts || {};
     const entries = Object.entries(countMap)
         .filter(([, count]) => typeof count === "number" && count > 0)
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
     el.innerHTML = "";
-    if (totalApproved <= 0) {
+    if (!Number.isFinite(total) || total <= 0) {
         el.classList.add("hidden");
         return;
     }
 
     const totalStrong = document.createElement("span");
     totalStrong.className = "text-white font-semibold tabular-nums";
-    totalStrong.textContent = `${totalApproved} ${totalApproved === 1 ? "track" : "tracks"}`;
+    totalStrong.textContent = `${total} ${total === 1 ? "track" : "tracks"}`;
 
     if (entries.length === 0) {
-        el.append("Archive overview: ", totalStrong, " published.");
+        el.append(`${label}: `, totalStrong, ".");
         el.classList.remove("hidden");
         return;
     }
 
-    el.append("Archive overview: ", totalStrong, " across ");
+    el.append(`${label}: `, totalStrong, " across ");
     entries.forEach(([tag, count], idx) => {
         if (idx > 0) {
             const sep = document.createElement("span");
@@ -261,7 +260,11 @@ async function loadFeatured() {
             years: [],
         };
         const totalFeatured = facets.totalFeatured ?? featuredSongs.length;
-        renderFeaturedArchiveSummary(summaryEl, facets);
+        renderTagOverviewSummary(summaryEl, {
+            label: "Featured overview",
+            total: totalFeatured,
+            tagCounts: facets.tagCounts || {},
+        });
         if (statTracks) statTracks.textContent = String(totalFeatured);
         if (statTags) statTags.textContent = String((facets.tags || []).length);
 
@@ -399,7 +402,12 @@ async function loadFeed({ reset = true } = {}) {
         feedOffset = page.nextOffset ?? allSongs.length + tracks.length;
 
         if (reset) {
-            const facets = page.facets || { totalApproved: 0, tags: [], years: [] };
+            const facets = page.facets || { totalApproved: 0, tags: [], tagCounts: {}, years: [] };
+            renderTagOverviewSummary(document.getElementById("feed-archive-summary"), {
+                label: profileUserId ? "Artist overview" : "Archive overview",
+                total: facets.totalApproved ?? feedTotal,
+                tagCounts: facets.tagCounts || {},
+            });
             if (statTracks) statTracks.textContent = String(facets.totalApproved ?? feedTotal);
             if (statTags) statTags.textContent = String((facets.tags || []).length);
 
