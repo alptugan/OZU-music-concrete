@@ -140,6 +140,7 @@ export function renderSongCard(song, container, options = {}) {
         showStatus = false,
         showAdminMeta = false,
         actionsHtml = "",
+        quickEditHtml = "",
         idPrefix = "",
     } = options;
 
@@ -244,6 +245,7 @@ export function renderSongCard(song, container, options = {}) {
         : "";
 
     article.innerHTML = `
+    ${quickEditHtml}
     <div class="song-card-grid">
       <!-- Clickable Square Artwork -->
       <div class="song-card-media">

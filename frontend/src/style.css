@@ -393,6 +393,30 @@ dialog.cover-lightbox-dialog::backdrop {
     border-color: rgba(255, 187, 0, 0.45);
 }
 
+/* Admin quick-edit pencil button revealed on card hover/focus (or touch devices) */
+.song-card-quick-edit {
+    opacity: 0;
+    transform: scale(0.92);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.song-card:hover .song-card-quick-edit,
+.song-card:focus-within .song-card-quick-edit,
+.song-card-quick-edit:focus-visible {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+}
+
+@media (hover: none) {
+    .song-card-quick-edit {
+        opacity: 0.85;
+        transform: scale(1);
+        pointer-events: auto;
+    }
+}
+
 /* Active song card — keeps highlight while playing or paused */
 .song-card.active {
     border-color: rgba(255, 187, 0, 0.5);

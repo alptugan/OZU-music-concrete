@@ -9,6 +9,7 @@ import { fetchAuthState, initAuthUi, showToast } from "./auth.js";
 import { initUploadModal } from "./upload.js";
 import { initAdminView } from "./admin.js";
 import {
+    escapeHtml,
     fetchPublicTracksPage,
     renderSongCard,
     renderTagFilters,
@@ -52,9 +53,12 @@ let featuredActiveYears = new Set();
 let featuredSearchQuery = "";
 let featuredRequestSeq = 0;
 
-function buildPublicCardActions(song) {
+function buildPublicQuickEditButton(song) {
     if (authState.user?.role !== "admin") return "";
-    return `<button type="button" data-public-edit="${song.id}" class="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-white/5 text-white/80 border border-white/10 hover:bg-white/10 text-xs font-bold uppercase tracking-wider cursor-pointer"><span class="material-symbols-outlined text-sm">edit</span><span>Edit</span></button>`;
+    return `<button type="button" data-public-edit="${song.id}" title="Edit track" aria-label="Edit ${escapeHtml(song.title)}"
+        class="song-card-quick-edit absolute -top-2.5 -right-2.5 z-20 w-7 h-7 rounded-full bg-surface-container-highest border border-primary/40 text-primary hover:bg-primary hover:text-black shadow-lg inline-flex items-center justify-center cursor-pointer">
+        <span class="material-symbols-outlined text-[15px] leading-none">edit</span>
+    </button>`;
 }
 
 function setupLazyPlayers(tracks, containerSelector) {
@@ -319,7 +323,7 @@ async function loadFeatured() {
 
         featuredSongs.forEach((song) => {
             renderSongCard(song, listEl, {
-                actionsHtml: buildPublicCardActions(song),
+                quickEditHtml: buildPublicQuickEditButton(song),
             });
         });
         setupLazyPlayers(featuredSongs, "#featured-track-list");
@@ -457,7 +461,7 @@ async function loadFeed({ reset = true } = {}) {
         allSongs = reset ? tracks : allSongs.concat(tracks);
         tracks.forEach((song) => {
             renderSongCard(song, songListEl, {
-                actionsHtml: buildPublicCardActions(song),
+                quickEditHtml: buildPublicQuickEditButton(song),
             });
         });
         observeFeedWaveforms(tracks);
