@@ -198,8 +198,15 @@ export function renderSongCard(song, container, options = {}) {
 
     const waveformSection = canPlay
         ? `
-        <div id="${idPrefix}waveform-${song.id}" class="waveform-container">
-          <div class="hover-overlay"></div>
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button data-play-id="${song.id}"
+            class="song-play-btn w-9 h-9 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95 cursor-pointer flex-shrink-0"
+            aria-label="Play ${escapeHtml(song.title)}">
+            <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+          </button>
+          <div id="${idPrefix}waveform-${song.id}" class="waveform-container flex-1 min-w-0">
+            <div class="hover-overlay"></div>
+          </div>
         </div>
         <div id="${idPrefix}error-${song.id}" class="hidden text-red-400 text-xs mt-1.5 px-1"></div>
       `
@@ -291,11 +298,6 @@ export function renderSongCard(song, container, options = {}) {
               ? `
         <div class="song-card-transport flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 mt-2 pt-2 border-t border-white/5 min-w-0">
           <div class="song-card-controls flex flex-wrap items-center gap-1.5 min-w-0">
-            <button data-play-id="${song.id}"
-              class="song-play-btn w-8 h-8 rounded-full bg-surface-container-highest border border-white/10 flex items-center justify-center text-white hover:bg-primary hover:border-primary transition-all active:scale-95 cursor-pointer flex-shrink-0"
-              aria-label="Play ${escapeHtml(song.title)}">
-              <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
-            </button>
             <button data-toggle-id="${song.id}"
               class="view-toggle-btn studio-pill-btn inline-flex items-center gap-1 h-7 px-2 rounded-md bg-white/5 border border-white/10 hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
               aria-label="Toggle spectrogram view">
