@@ -137,7 +137,7 @@ async function main() {
 
         const track = db.createTrack({
             userId: user.id,
-            artistName: item.artistName,
+            artistName: user.name || item.artistName,
             title: item.title,
             description: "",
             year: item.year,

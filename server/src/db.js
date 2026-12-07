@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { slugifyArtist } from "./gdriveFolder.js";
 
 /**
  * Initialize SQLite database and create schema if needed.
@@ -115,6 +116,18 @@ export function createDb(dbPath) {
         getUserById: db.prepare("SELECT * FROM users WHERE id = ?"),
         getUserBySub: db.prepare("SELECT * FROM users WHERE google_sub = ?"),
         getUserByEmail: db.prepare("SELECT * FROM users WHERE email = ?"),
+        getUnclaimedImportedByEmail: db.prepare(`
+            SELECT * FROM users
+            WHERE email = ? AND google_sub IS NULL AND role = 'student'
+        `),
+        listUnclaimedImportedUsers: db.prepare(`
+            SELECT * FROM users
+            WHERE google_sub IS NULL AND role = 'student' AND email LIKE '%@imported.ozu.local'
+        `),
+        listRegisteredUsers: db.prepare(`
+            SELECT * FROM users
+            WHERE email NOT LIKE '%@imported.ozu.local'
+        `),
         insertUser: db.prepare(`
             INSERT INTO users (google_sub, email, name, avatar_url, role)
             VALUES (?, ?, ?, ?, ?)
@@ -125,6 +138,31 @@ export function createDb(dbPath) {
                 name = CASE WHEN name = '' THEN ? ELSE name END,
                 avatar_url = COALESCE(?, avatar_url),
                 role = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `),
+        claimImportedUser: db.prepare(`
+            UPDATE users
+            SET google_sub = COALESCE(?, google_sub),
+                email = ?,
+                name = CASE WHEN name = '' THEN ? ELSE name END,
+                avatar_url = COALESCE(?, avatar_url),
+                role = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `),
+        reassignUserTracks: db.prepare(`
+            UPDATE tracks
+            SET user_id = ?,
+                artist_name = ?,
+                updated_at = datetime('now')
+            WHERE user_id = ?
+        `),
+        updateMergedUserProfile: db.prepare(`
+            UPDATE users
+            SET bio = ?,
+                avatar_key = ?,
+                avatar_url = ?,
                 updated_at = datetime('now')
             WHERE id = ?
         `),
@@ -330,6 +368,10 @@ export function createDb(dbPath) {
         deleteTrack: db.prepare("DELETE FROM tracks WHERE id = ?"),
     };
 
+    function isMultiTokenSlug(slug) {
+        return Boolean(slug && slug.includes("."));
+    }
+
     function parseJsonSafe(raw, fallback) {
         if (!raw) return fallback;
         try {
@@ -418,19 +460,54 @@ export function createDb(dbPath) {
 
         upsertOAuthUser({ googleSub = null, email, name, avatarUrl = null, isAdmin = false }) {
             const normalizedEmail = email.trim().toLowerCase();
+            const cleanName = name.trim() || normalizedEmail.split("@")[0];
             let user = googleSub ? stmts.getUserBySub.get(googleSub) : null;
             if (!user) {
                 user = stmts.getUserByEmail.get(normalizedEmail);
             }
 
             if (!user) {
+                const localPart = normalizedEmail.split("@")[0];
+                let importedMatch = stmts.getUnclaimedImportedByEmail.get(`${localPart}@imported.ozu.local`);
+                if (!importedMatch) {
+                    const slugLocal = slugifyArtist(localPart);
+                    if (slugLocal && slugLocal !== localPart) {
+                        importedMatch = stmts.getUnclaimedImportedByEmail.get(`${slugLocal}@imported.ozu.local`);
+                    }
+                }
+                if (!importedMatch) {
+                    const targetNameSlug = slugifyArtist(cleanName);
+                    if (isMultiTokenSlug(targetNameSlug)) {
+                        const matches = stmts.listUnclaimedImportedUsers
+                            .all()
+                            .filter((row) => slugifyArtist(row.name) === targetNameSlug);
+                        if (matches.length === 1) {
+                            importedMatch = matches[0];
+                        }
+                    }
+                }
+                if (importedMatch) {
+                    const nextRole = isAdmin ? "admin" : importedMatch.role;
+                    stmts.claimImportedUser.run(
+                        googleSub,
+                        normalizedEmail,
+                        cleanName,
+                        avatarUrl,
+                        nextRole,
+                        importedMatch.id,
+                    );
+                    return stmts.getUserById.get(importedMatch.id);
+                }
+            }
+
+            if (!user) {
                 const role = isAdmin ? "admin" : "student";
-                const info = stmts.insertUser.run(googleSub, normalizedEmail, name.trim() || normalizedEmail.split("@")[0], avatarUrl, role);
+                const info = stmts.insertUser.run(googleSub, normalizedEmail, cleanName, avatarUrl, role);
                 return stmts.getUserById.get(Number(info.lastInsertRowid));
             }
 
             const nextRole = isAdmin ? "admin" : user.role;
-            stmts.updateUserAuth.run(googleSub, name.trim() || normalizedEmail.split("@")[0], avatarUrl, nextRole, user.id);
+            stmts.updateUserAuth.run(googleSub, cleanName, avatarUrl, nextRole, user.id);
             return stmts.getUserById.get(user.id);
         },
 
@@ -438,8 +515,86 @@ export function createDb(dbPath) {
             const normalizedEmail = email.trim().toLowerCase();
             const existing = stmts.getUserByEmail.get(normalizedEmail);
             if (existing) return existing;
+
+            if (normalizedEmail.endsWith("@imported.ozu.local")) {
+                const localPart = normalizedEmail.slice(0, -"@imported.ozu.local".length);
+                const registeredUsers = stmts.listRegisteredUsers.all();
+                const exactMatches = registeredUsers.filter(
+                    (u) => u.email === `${localPart}@ozu.edu.tr` || u.email === `${localPart}@ozyegin.edu.tr`,
+                );
+                if (exactMatches.length === 1) {
+                    return exactMatches[0];
+                }
+
+                const targetNameSlug = slugifyArtist(name);
+                if (isMultiTokenSlug(targetNameSlug)) {
+                    const nameMatches = registeredUsers.filter((u) => slugifyArtist(u.name) === targetNameSlug);
+                    if (nameMatches.length === 1) {
+                        return nameMatches[0];
+                    }
+                }
+            }
+
             const info = stmts.insertUser.run(null, normalizedEmail, name.trim(), null, "student");
             return stmts.getUserById.get(Number(info.lastInsertRowid));
+        },
+
+        mergeUsers(sourceUserId, targetUserId) {
+            if (sourceUserId === targetUserId) {
+                const err = new Error("Source and target user must be different.");
+                err.statusCode = 400;
+                throw err;
+            }
+            const source = stmts.getUserById.get(sourceUserId);
+            const target = stmts.getUserById.get(targetUserId);
+            if (!source || !target) {
+                const err = new Error("User not found.");
+                err.statusCode = 404;
+                throw err;
+            }
+            if (source.google_sub && !target.google_sub) {
+                const err = new Error(
+                    "Cannot merge a Google OZU account into an unlinked or imported account. Keep the Google OZU account as the target instead.",
+                );
+                err.statusCode = 400;
+                throw err;
+            }
+
+            let movedTracks = 0;
+            let avatarKeyToDelete = null;
+
+            db.exec("BEGIN");
+            try {
+                const moveInfo = stmts.reassignUserTracks.run(target.id, target.name, source.id);
+                movedTracks = Number(moveInfo.changes || 0);
+
+                const nextBio = target.bio?.trim() ? target.bio : source.bio || "";
+                const keepSourceAvatarKey = Boolean(!target.avatar_key && !target.avatar_url && source.avatar_key);
+                const nextAvatarKey = target.avatar_key || (keepSourceAvatarKey ? source.avatar_key : null);
+                const nextAvatarUrl = target.avatar_url || source.avatar_url || null;
+                avatarKeyToDelete = source.avatar_key && !keepSourceAvatarKey ? source.avatar_key : null;
+
+                if (
+                    nextBio !== (target.bio || "") ||
+                    nextAvatarKey !== (target.avatar_key ?? null) ||
+                    nextAvatarUrl !== (target.avatar_url ?? null)
+                ) {
+                    stmts.updateMergedUserProfile.run(nextBio, nextAvatarKey, nextAvatarUrl, target.id);
+                }
+
+                stmts.deleteUser.run(source.id);
+                db.exec("COMMIT");
+            } catch (err) {
+                db.exec("ROLLBACK");
+                throw err;
+            }
+
+            return {
+                user: stmts.getUserById.get(target.id),
+                movedTracks,
+                deletedUserId: source.id,
+                avatarKeyToDelete,
+            };
         },
 
         updateUserProfile(userId, { name, bio, avatarKey = null }) {

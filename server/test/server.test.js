@@ -929,3 +929,191 @@ test("feed pagination, year facets filtering, and admin featured track curation"
     const studentFeatureTryData = await studentFeatureTry.json();
     assert.equal(studentFeatureTryData.track.featured, false);
 });
+
+test("bidirectional auto-matching between imported and OZU accounts and admin user merge", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-merge-test-"));
+    const sessionSecret = "test-session-secret-0123456789abcdef";
+
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret,
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["instructor@ozyegin.edu.tr"]),
+        frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    // 1. Auto-claim on OAuth login by email local-part
+    const imported1 = db.ensureImportedUser({
+        email: "ayse.yilmaz@imported.ozu.local",
+        name: "Ayse Yilmaz",
+    });
+    const importedTrack1 = db.createTrack({
+        userId: imported1.id,
+        artistName: imported1.name,
+        title: "Imported Study 1",
+        year: 2025,
+        tags: ["Soundscape"],
+    });
+    const claimed1 = db.upsertOAuthUser({
+        googleSub: "sub-ayse-1",
+        email: "ayse.yilmaz@ozu.edu.tr",
+        name: "Ayşe Yılmaz",
+        avatarUrl: "https://example.com/ayse.jpg",
+        isAdmin: false,
+    });
+    assert.equal(claimed1.id, imported1.id);
+    assert.equal(claimed1.email, "ayse.yilmaz@ozu.edu.tr");
+    assert.equal(claimed1.google_sub, "sub-ayse-1");
+    assert.equal(db.getTrackById(importedTrack1.id).user_id, imported1.id);
+    assert.equal(db.listUsersWithStats().length, 1);
+
+    // 2. Auto-claim on OAuth login by Turkish-folded full name when email differs slightly
+    const imported2 = db.ensureImportedUser({
+        email: "asli.yankaya@imported.ozu.local",
+        name: "Asli Yankaya",
+    });
+    const claimed2 = db.upsertOAuthUser({
+        googleSub: "sub-asli-2",
+        email: "asli.yankaya1@ozu.edu.tr",
+        name: "Aslı Yankaya",
+        isAdmin: false,
+    });
+    assert.equal(claimed2.id, imported2.id);
+    assert.equal(claimed2.email, "asli.yankaya1@ozu.edu.tr");
+    assert.equal(claimed2.google_sub, "sub-asli-2");
+
+    // 3. Ambiguous name does NOT auto-claim
+    const ali1 = db.ensureImportedUser({ email: "ali.kaya.1@imported.ozu.local", name: "Ali Kaya" });
+    const ali2 = db.ensureImportedUser({ email: "ali.kaya.2@imported.ozu.local", name: "Ali Kaya" });
+    const newAli = db.upsertOAuthUser({
+        googleSub: "sub-ali-3",
+        email: "ali.kaya3@ozu.edu.tr",
+        name: "Ali Kaya",
+        isAdmin: false,
+    });
+    assert.notEqual(newAli.id, ali1.id);
+    assert.notEqual(newAli.id, ali2.id);
+
+    // 4. Reverse order: student logs in first, then ensureImportedUser reuses existing user
+    const existingOzu = db.upsertOAuthUser({
+        googleSub: "sub-deniz-4",
+        email: "deniz.demir@ozu.edu.tr",
+        name: "Deniz Demir",
+        isAdmin: false,
+    });
+    const matchedOnImport = db.ensureImportedUser({
+        email: "deniz.demir@imported.ozu.local",
+        name: "Deniz Demir",
+    });
+    assert.equal(matchedOnImport.id, existingOzu.id);
+
+    // 5. Admin merge endpoint & hasSignedIn flag
+    const adminUser = db.upsertOAuthUser({
+        googleSub: "sub-admin-merge",
+        email: "instructor@ozyegin.edu.tr",
+        name: "Instructor",
+        isAdmin: true,
+    });
+    const adminCookie = `${SESSION_COOKIE}=${createSessionToken(adminUser, sessionSecret)}`;
+    const studentCookie = `${SESSION_COOKIE}=${createSessionToken(claimed1, sessionSecret)}`;
+
+    const manualPre = db.createManualUser({
+        email: "manual.pre@ozu.edu.tr",
+        name: "Manual Student",
+        bio: "Bio from manual user",
+        role: "student",
+    });
+    const manualTrack = db.createTrack({
+        userId: manualPre.id,
+        artistName: manualPre.name,
+        title: "Manual Track",
+        year: 2026,
+        tags: ["Acousmatic"],
+    });
+    const targetGoogle = db.upsertOAuthUser({
+        googleSub: "sub-target-5",
+        email: "real.student@ozu.edu.tr",
+        name: "Real Student",
+        isAdmin: false,
+    });
+
+    // GET /api/admin/users exposes hasSignedIn accurately
+    const usersListRes = await fetch(`${baseUrl}/api/admin/users`, {
+        headers: { Cookie: adminCookie },
+    });
+    assert.equal(usersListRes.status, 200);
+    const usersListData = await usersListRes.json();
+    const rowManual = usersListData.users.find((u) => u.id === manualPre.id);
+    const rowAliImported = usersListData.users.find((u) => u.id === ali1.id);
+    const rowGoogle = usersListData.users.find((u) => u.id === targetGoogle.id);
+    assert.equal(rowManual.isImported, false);
+    assert.equal(rowManual.hasSignedIn, false);
+    assert.equal(rowAliImported.isImported, true);
+    assert.equal(rowAliImported.hasSignedIn, false);
+    assert.equal(rowGoogle.isImported, false);
+    assert.equal(rowGoogle.hasSignedIn, true);
+
+    // Non-admin caller gets 403
+    const nonAdminMerge = await fetch(`${baseUrl}/api/admin/users/${manualPre.id}/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: studentCookie },
+        body: JSON.stringify({ targetUserId: targetGoogle.id }),
+    });
+    assert.equal(nonAdminMerge.status, 403);
+
+    // Self-merge rejected (400)
+    const selfMerge = await fetch(`${baseUrl}/api/admin/users/${manualPre.id}/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ targetUserId: manualPre.id }),
+    });
+    assert.equal(selfMerge.status, 400);
+
+    // Merging active admin away rejected (400)
+    const adminSelfSourceMerge = await fetch(`${baseUrl}/api/admin/users/${adminUser.id}/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ targetUserId: targetGoogle.id }),
+    });
+    assert.equal(adminSelfSourceMerge.status, 400);
+
+    // Merging a google_sub user into an unlinked/imported user rejected (400)
+    const reverseMerge = await fetch(`${baseUrl}/api/admin/users/${targetGoogle.id}/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ targetUserId: manualPre.id }),
+    });
+    assert.equal(reverseMerge.status, 400);
+
+    // Successful merge moves tracks, syncs artist_name, copies missing bio, and deletes source
+    const okMerge = await fetch(`${baseUrl}/api/admin/users/${manualPre.id}/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({ targetUserId: targetGoogle.id }),
+    });
+    assert.equal(okMerge.status, 200);
+    const mergeData = await okMerge.json();
+    assert.equal(mergeData.movedTracks, 1);
+    assert.equal(mergeData.deletedUserId, manualPre.id);
+    assert.equal(mergeData.user.id, targetGoogle.id);
+    assert.equal(mergeData.user.bio, "Bio from manual user");
+    assert.equal(db.getUserById(manualPre.id), undefined);
+    const movedTrackRow = db.getTrackById(manualTrack.id);
+    assert.equal(movedTrackRow.user_id, targetGoogle.id);
+    assert.equal(movedTrackRow.artist_name, "Real Student");
+});

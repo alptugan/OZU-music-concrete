@@ -218,6 +218,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         const users = db.listUsersWithStats().map((u) => ({
             ...db.formatUserSelf(u),
             isImported: Boolean(!u.google_sub && String(u.email || "").endsWith("@imported.ozu.local")),
+            hasSignedIn: Boolean(u.google_sub),
             totalTracks: u.total_tracks,
             approvedTracks: u.approved_tracks,
             pendingTracks: u.pending_tracks,
@@ -298,6 +299,32 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
             }
             db.deleteUser(userId);
             res.json({ ok: true });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.post("/users/:id/merge", async (req, res, next) => {
+        try {
+            const sourceId = Number(req.params.id);
+            const targetUserId = Number(req.body?.targetUserId);
+            if (!Number.isInteger(sourceId) || sourceId <= 0 || !Number.isInteger(targetUserId) || targetUserId <= 0) {
+                return res.status(400).json({ error: "Valid source and target user IDs are required." });
+            }
+            if (sourceId === req.user.id) {
+                return res.status(400).json({ error: "You cannot merge away your own active admin account." });
+            }
+
+            const result = db.mergeUsers(sourceId, targetUserId);
+            if (result.avatarKeyToDelete) {
+                await storage.deleteObject(result.avatarKeyToDelete).catch(() => {});
+            }
+
+            res.json({
+                user: db.formatUserSelf(result.user),
+                movedTracks: result.movedTracks,
+                deletedUserId: result.deletedUserId,
+            });
         } catch (err) {
             next(err);
         }
@@ -386,7 +413,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
 
                 const track = db.createTrack({
                     userId: user.id,
-                    artistName,
+                    artistName: user.name || artistName,
                     title,
                     description: "",
                     year: item.year,

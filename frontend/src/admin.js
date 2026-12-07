@@ -34,6 +34,28 @@ function getSurname(fullName) {
     return parts.length > 0 ? parts[parts.length - 1] : "";
 }
 
+function normalizeUserKey(str) {
+    return String(str || "")
+        .normalize("NFC")
+        .replace(/[ıİ]/g, "i")
+        .replace(/[ğĞ]/g, "g")
+        .replace(/[şŞ]/g, "s")
+        .replace(/[öÖ]/g, "o")
+        .replace(/[üÜ]/g, "u")
+        .replace(/[çÇ]/g, "c")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ".")
+        .replace(/^\.+|\.+$/g, "");
+}
+
+function getUserStatusLabel(user) {
+    if (user.isImported) return "Imported";
+    if (!user.hasSignedIn) return "Pre-registered";
+    return "Google OZU";
+}
+
 export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountChanged, onViewUserProfile, onStateChange }) {
     const section = document.getElementById("admin-section");
     const sectionTitle = document.getElementById("admin-section-title");
@@ -55,6 +77,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     const usersSearchInput = document.getElementById("admin-users-search");
     const usersSortSelect = document.getElementById("admin-users-sort");
     const usersFilterTabs = document.getElementById("admin-users-filter-tabs");
+    const usersDuplicatesEl = document.getElementById("admin-users-duplicates");
     const usersMiniPlayerEl = document.getElementById("admin-users-mini-player");
     const usersListEl = document.getElementById("admin-users-list");
     const usersEmptyEl = document.getElementById("admin-users-empty");
@@ -73,6 +96,14 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     const userRoleSelect = document.getElementById("admin-user-role");
     const userBioInput = document.getElementById("admin-user-bio");
     const userCancelBtn = document.getElementById("admin-user-cancel-btn");
+
+    const mergeDialog = document.getElementById("admin-merge-user-dialog");
+    const mergeForm = document.getElementById("admin-merge-user-form");
+    const mergeCloseBtn = document.getElementById("admin-merge-close-btn");
+    const mergeCancelBtn = document.getElementById("admin-merge-cancel-btn");
+    const mergeSourceSummary = document.getElementById("admin-merge-source-summary");
+    const mergeTargetSelect = document.getElementById("admin-merge-target-select");
+    const mergeSubmitBtn = document.getElementById("admin-merge-submit-btn");
 
     const rejectDialog = document.getElementById("reject-dialog");
     const rejectForm = document.getElementById("reject-form");
@@ -104,6 +135,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     let userSort = "newest";
     let rejectingTrackId = null;
     let editingUserId = null;
+    let mergingSourceUserId = null;
     let lastScannedPayload = null;
     let lastPreviewItems = [];
     let processingPollTimer = null;
@@ -113,6 +145,8 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     rejectCancelBtn?.addEventListener("click", () => rejectDialog?.close());
     userCancelBtn?.addEventListener("click", () => userDialog?.close());
+    mergeCloseBtn?.addEventListener("click", () => mergeDialog?.close());
+    mergeCancelBtn?.addEventListener("click", () => mergeDialog?.close());
     importCancelBtn?.addEventListener("click", () => importDialog?.close());
 
     function stopProcessingPoll() {
@@ -482,6 +516,194 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             onArchiveChanged?.();
         } catch (err) {
             showToast(err.message, "error");
+        }
+    });
+
+    function findPotentialDuplicatePairs(users) {
+        const pairMap = new Map();
+        const addGroup = (items) => {
+            if (items.length < 2) return;
+            for (let i = 0; i < items.length; i++) {
+                for (let j = i + 1; j < items.length; j++) {
+                    const a = items[i];
+                    const b = items[j];
+                    if (a.hasSignedIn && b.hasSignedIn) continue;
+                    if (!a.isImported && !b.isImported && a.hasSignedIn === b.hasSignedIn) continue;
+
+                    const score = (u) => (u.hasSignedIn ? 2 : u.isImported ? 0 : 1);
+                    let target = a;
+                    let source = b;
+                    if (score(b) > score(a) || (score(b) === score(a) && (b.totalTracks ?? 0) > (a.totalTracks ?? 0))) {
+                        target = b;
+                        source = a;
+                    }
+                    const key = `${source.id}->${target.id}`;
+                    if (!pairMap.has(key)) {
+                        pairMap.set(key, { source, target });
+                    }
+                }
+            }
+        };
+
+        const byName = new Map();
+        const byLocal = new Map();
+        for (const u of users) {
+            const nameKey = normalizeUserKey(u.name);
+            if (nameKey && nameKey.includes(".")) {
+                if (!byName.has(nameKey)) byName.set(nameKey, []);
+                byName.get(nameKey).push(u);
+            }
+            const local = String(u.email || "").split("@")[0].toLowerCase();
+            if (local) {
+                if (!byLocal.has(local)) byLocal.set(local, []);
+                byLocal.get(local).push(u);
+            }
+        }
+        byName.forEach(addGroup);
+        byLocal.forEach(addGroup);
+        return Array.from(pairMap.values());
+    }
+
+    function renderDuplicateWarnings() {
+        if (!usersDuplicatesEl) return;
+        const pairs = findPotentialDuplicatePairs(allUsers);
+        if (pairs.length === 0) {
+            usersDuplicatesEl.classList.add("hidden");
+            usersDuplicatesEl.innerHTML = "";
+            return;
+        }
+        usersDuplicatesEl.classList.remove("hidden");
+        const rowsHtml = pairs
+            .map(
+                ({ source, target }) => `
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 border-t border-amber-500/20 first:border-t-0 first:pt-0">
+                    <div class="text-xs text-white/85 min-w-0">
+                        <span class="font-bold text-white">${escapeHtml(source.name)}</span>
+                        <span class="text-white/50">(${escapeHtml(source.email)}, ${source.totalTracks ?? 0} track(s))</span>
+                        <span class="text-amber-300 mx-1.5">matches</span>
+                        <span class="font-bold text-white">${escapeHtml(target.name)}</span>
+                        <span class="text-white/50">(${escapeHtml(target.email)}, ${getUserStatusLabel(target)})</span>
+                    </div>
+                    <button type="button"
+                        data-admin-merge-pair-source="${source.id}"
+                        data-admin-merge-pair-target="${target.id}"
+                        class="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/35 text-[10px] font-bold uppercase tracking-wider text-amber-200 cursor-pointer flex-shrink-0">
+                        Merge
+                    </button>
+                </div>
+            `,
+            )
+            .join("");
+
+        usersDuplicatesEl.innerHTML = `
+            <div class="rounded-lg bg-amber-500/10 border border-amber-500/25 px-4 py-3">
+                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">
+                    <span class="material-symbols-outlined text-base">merge</span>
+                    <span>Potential Duplicate Accounts Detected (${pairs.length})</span>
+                </div>
+                <div class="flex flex-col">${rowsHtml}</div>
+            </div>
+        `;
+    }
+
+    function openMergeUserDialog(sourceId, preferredTargetId = null) {
+        const source = allUsers.find((u) => u.id === sourceId);
+        if (!source || !mergeDialog || !mergeTargetSelect || !mergeSourceSummary) return;
+        mergingSourceUserId = source.id;
+
+        mergeSourceSummary.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="font-bold text-white truncate">${escapeHtml(source.name)}</p>
+                    <p class="text-xs text-white/55 truncate">${escapeHtml(source.email)}</p>
+                </div>
+                <span class="px-2 py-0.5 rounded bg-white/5 text-white/70 text-[10px] font-bold uppercase tracking-wider flex-shrink-0">
+                    ${escapeHtml(getUserStatusLabel(source))} · ${source.totalTracks ?? 0} track(s)
+                </span>
+            </div>
+        `;
+
+        const eligibleTargets = allUsers.filter((u) => {
+            if (u.id === source.id) return false;
+            if (source.hasSignedIn && !u.hasSignedIn) return false;
+            return true;
+        });
+
+        eligibleTargets.sort((a, b) => {
+            const aSigned = a.hasSignedIn ? 1 : 0;
+            const bSigned = b.hasSignedIn ? 1 : 0;
+            if (bSigned !== aSigned) return bSigned - aSigned;
+            return (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" });
+        });
+
+        mergeTargetSelect.innerHTML = "";
+        if (eligibleTargets.length === 0) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "No eligible target accounts available";
+            mergeTargetSelect.appendChild(opt);
+            if (mergeSubmitBtn) mergeSubmitBtn.disabled = true;
+        } else {
+            const sourceNameKey = normalizeUserKey(source.name);
+            const sourceLocal = String(source.email || "").split("@")[0].toLowerCase();
+            let autoBestId = eligibleTargets[0].id;
+            if (preferredTargetId && eligibleTargets.some((u) => u.id === preferredTargetId)) {
+                autoBestId = preferredTargetId;
+            } else {
+                const matched = eligibleTargets.find(
+                    (u) =>
+                        (sourceNameKey && normalizeUserKey(u.name) === sourceNameKey) ||
+                        (sourceLocal && String(u.email || "").split("@")[0].toLowerCase() === sourceLocal),
+                );
+                if (matched) autoBestId = matched.id;
+            }
+
+            eligibleTargets.forEach((u) => {
+                const opt = document.createElement("option");
+                opt.value = String(u.id);
+                opt.textContent = `${u.name} (${u.email}) — ${u.totalTracks ?? 0} track(s) [${getUserStatusLabel(u)}]`;
+                mergeTargetSelect.appendChild(opt);
+            });
+            mergeTargetSelect.value = String(autoBestId);
+            if (mergeSubmitBtn) mergeSubmitBtn.disabled = false;
+        }
+
+        mergeDialog.showModal();
+    }
+
+    usersDuplicatesEl?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-admin-merge-pair-source]");
+        if (!btn) return;
+        const sourceId = Number(btn.dataset.adminMergePairSource);
+        const targetId = Number(btn.dataset.adminMergePairTarget);
+        openMergeUserDialog(sourceId, targetId);
+    });
+
+    mergeForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!mergingSourceUserId) return;
+        const targetUserId = Number(mergeTargetSelect?.value);
+        if (!Number.isInteger(targetUserId) || targetUserId <= 0) return;
+
+        if (mergeSubmitBtn) {
+            mergeSubmitBtn.disabled = true;
+            mergeSubmitBtn.textContent = "Merging...";
+        }
+        try {
+            const res = await apiPost(`/api/admin/users/${mergingSourceUserId}/merge`, { targetUserId });
+            mergeDialog?.close();
+            expandedUsers.delete(mergingSourceUserId);
+            userTracksCache.clear();
+            showToast(`Merged accounts (${res.movedTracks ?? 0} track(s) moved).`, "success");
+            await loadUsers();
+            onArchiveChanged?.();
+        } catch (err) {
+            showToast(err.message, "error");
+        } finally {
+            if (mergeSubmitBtn) {
+                mergeSubmitBtn.disabled = false;
+                mergeSubmitBtn.textContent = "Merge Accounts";
+            }
         }
     });
 
@@ -921,6 +1143,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     function renderUsersList() {
         if (!usersListEl) return;
+        renderDuplicateWarnings();
         usersListEl.innerHTML = "";
 
         const filtered = allUsers.filter((u) => {
@@ -968,7 +1191,14 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
             const sourceBadge = u.isImported
                 ? `<span class="px-2 py-0.5 rounded bg-white/5 text-white/50 text-[10px] uppercase tracking-wider font-bold">Imported</span>`
-                : `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] uppercase tracking-wider font-bold">Google OZU</span>`;
+                : !u.hasSignedIn
+                  ? `<span class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] uppercase tracking-wider font-bold">Pre-registered</span>`
+                  : `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] uppercase tracking-wider font-bold">Google OZU</span>`;
+
+            const mergeBtn =
+                allUsers.length > 1
+                    ? `<button type="button" data-admin-user-merge="${u.id}" class="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/25 text-[10px] font-bold uppercase tracking-wider text-amber-300 cursor-pointer">Merge</button>`
+                    : "";
 
             const isExpanded = expandedUsers.has(u.id);
 
@@ -991,6 +1221,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                             <span><strong class="text-primary">${u.pendingTracks ?? 0}</strong> pending</span>
                             <span><strong class="text-white">${u.totalTracks ?? 0}</strong> total</span>
                         </div>
+                        ${mergeBtn}
                         <button type="button" data-admin-user-edit="${u.id}" class="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white/80 cursor-pointer">Edit</button>
                         <button type="button" data-admin-user-delete="${u.id}" class="px-2.5 py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/25 text-[10px] font-bold uppercase tracking-wider text-red-300 cursor-pointer">Delete</button>
                         <span class="material-symbols-outlined text-white/50 transition-transform ${isExpanded ? "rotate-180" : ""}">expand_more</span>
@@ -1148,6 +1379,13 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         if (profileBtn) {
             e.stopPropagation();
             onViewUserProfile?.(Number(profileBtn.dataset.adminUserProfile));
+            return;
+        }
+
+        const mergeUserBtn = e.target.closest("[data-admin-user-merge]");
+        if (mergeUserBtn) {
+            e.stopPropagation();
+            openMergeUserDialog(Number(mergeUserBtn.dataset.adminUserMerge));
             return;
         }
 

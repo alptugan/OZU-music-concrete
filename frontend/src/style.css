@@ -527,6 +527,15 @@ html.light .lufs-toggle-btn.active {
 }
 
 /* Dialog modals & form inputs */
+dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
 dialog.archive-dialog {
     margin: auto;
 }
