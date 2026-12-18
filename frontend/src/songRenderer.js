@@ -485,7 +485,7 @@ export function renderVideoCard(video, container, options = {}) {
         : video.status === "processing"
           ? `<div class="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2 text-xs text-white/80">
                <span class="material-symbols-outlined text-2xl text-primary animate-spin">progress_activity</span>
-               <span>Transcoding 1080p MP4…</span>
+               <span>Transcoding MP4…</span>
              </div>`
           : `<div class="absolute inset-0 bg-red-950/80 flex flex-col items-center justify-center gap-1.5 p-4 text-center text-xs text-red-200">
                <span class="material-symbols-outlined text-2xl text-red-400">error</span>

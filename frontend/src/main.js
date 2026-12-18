@@ -758,7 +758,7 @@ async function loadVideoDetail(videoId) {
                </div>`
             : `<div class="aspect-video rounded-xl bg-surface-container-highest border border-white/10 flex flex-col items-center justify-center gap-2 p-6 text-center text-white/75">
                  <span class="material-symbols-outlined text-4xl ${video.status === "failed" ? "text-red-400" : "text-primary animate-spin"}">${video.status === "failed" ? "error" : "progress_activity"}</span>
-                 <p class="text-sm">${escapeHtml(video.status === "failed" ? video.errorMessage || "Video processing failed." : "Transcoding 1080p MP4…")}</p>
+                 <p class="text-sm">${escapeHtml(video.status === "failed" ? video.errorMessage || "Video processing failed." : "Transcoding MP4…")}</p>
                </div>`;
 
         const controlsHtml = canPlay

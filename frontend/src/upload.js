@@ -341,7 +341,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                     "File is over 95 MB — please use the Google Drive Link tab (supports up to 500 MB).";
             } else {
                 lufsPreviewEl.textContent =
-                    "Server will transcode to 1080p MP4, extract poster thumbnail, and measure loudness (LUFS).";
+                    "Server will transcode to MP4 (original resolution, capped at 1080p), extract poster thumbnail, and measure loudness (LUFS).";
             }
             return;
         }
@@ -399,7 +399,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         }
         if (gdriveHint) {
             gdriveHint.textContent = isVideo
-                ? "Set sharing to \"Anyone with the link\" (videos up to 500 MB supported). Server transcodes to 1080p MP4 and extracts a poster."
+                ? "Set sharing to \"Anyone with the link\" (videos up to 500 MB supported). Server transcodes to MP4 (up to 1080p, no upscaling) and extracts a poster."
                 : "Set sharing to \"Anyone with the link\" so the server can archive a copy into RustFS.";
         }
         lufsPreviewEl?.classList.add("hidden");
@@ -846,7 +846,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                     sourceType === "file"
                         ? "Uploading 0%"
                         : mediaType === "video"
-                          ? "Importing & transcoding 1080p MP4…"
+                          ? "Importing & transcoding MP4…"
                           : "Importing & measuring LUFS…";
             }
 
@@ -857,7 +857,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                         pct < 100
                             ? `Uploading ${pct}%`
                             : mediaType === "video"
-                              ? "Transcoding 1080p MP4, extracting poster & LUFS…"
+                              ? "Transcoding MP4, extracting poster & LUFS…"
                               : "Processing audio & measuring LUFS…";
                 }
             });
