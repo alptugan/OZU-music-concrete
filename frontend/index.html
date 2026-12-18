@@ -582,7 +582,7 @@
     <!-- Upload / Edit Track Dialog -->
     <dialog id="upload-dialog" class="archive-dialog w-full max-w-xl rounded-xl bg-surface-container text-white border border-white/10 p-0 shadow-2xl">
         <form id="upload-form" class="p-6 flex flex-col gap-4">
-            <div class="flex items-center justify-between border-b border-white/10 pb-3">
+            <div id="upload-dialog-header" class="flex items-center justify-between border-b border-white/10 pb-3">
                 <h2 id="upload-dialog-title" class="font-headline text-xl font-bold uppercase tracking-tight">Submit Track</h2>
                 <button id="upload-cancel-btn" type="button" class="text-white/50 hover:text-white cursor-pointer">
                     <span class="material-symbols-outlined">close</span>
@@ -706,11 +706,21 @@
             <div id="upload-lufs-gate" class="hidden"></div>
 
             <div id="upload-progress-wrap" class="hidden">
-                <div class="flex justify-between text-xs text-white/70 mb-1">
-                    <span id="upload-progress-text">Uploading 0%</span>
-                </div>
-                <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden">
-                    <div id="upload-progress-bar" class="h-full bg-primary transition-all duration-150" style="width: 0%"></div>
+                <div class="py-8 px-2 flex flex-col items-center justify-center text-center gap-4">
+                    <div class="relative w-12 h-12 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center">
+                        <span class="absolute inset-0 rounded-full border-2 border-primary/25 border-t-primary animate-spin"></span>
+                        <span id="upload-progress-icon" class="material-symbols-outlined text-xl text-primary">movie</span>
+                    </div>
+                    <div class="w-full flex flex-col gap-2">
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                            <span id="upload-progress-text" class="font-medium text-white/90 truncate">Uploading 0%</span>
+                            <span id="upload-progress-pct" class="font-mono tabular-nums text-primary font-bold flex-shrink-0">0%</span>
+                        </div>
+                        <div class="w-full h-2.5 rounded-full bg-white/10 overflow-hidden relative">
+                            <div id="upload-progress-bar" class="upload-progress-fill h-full rounded-full bg-primary transition-all duration-150" style="width: 0%"></div>
+                        </div>
+                        <p id="upload-progress-subtext" class="text-[11px] text-white/45 mt-1">Please keep this window open while processing completes.</p>
+                    </div>
                 </div>
             </div>
 

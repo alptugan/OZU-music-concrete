@@ -703,3 +703,54 @@ html.light .footer-cod-badge {
     padding: 0.45rem 0.75rem;
     border-radius: 0.5rem;
 }
+
+/* Upload dialog locking & animated progress bar */
+dialog#upload-dialog {
+    transition: max-width 0.2s ease;
+}
+
+dialog#upload-dialog.is-uploading {
+    pointer-events: none;
+    user-select: none;
+}
+
+.upload-progress-fill {
+    position: relative;
+    overflow: hidden;
+}
+
+.upload-progress-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(255, 255, 255, 0.35) 50%,
+        transparent 100%
+    );
+    animation: uploadProgressShimmer 1.4s ease-in-out infinite;
+}
+
+.upload-progress-fill.is-indeterminate {
+    width: 42% !important;
+    animation: uploadProgressIndeterminate 1.5s ease-in-out infinite;
+}
+
+@keyframes uploadProgressShimmer {
+    0% {
+        transform: translateX(-100%);
+    }
+    100% {
+        transform: translateX(100%);
+    }
+}
+
+@keyframes uploadProgressIndeterminate {
+    0% {
+        transform: translateX(-120%);
+    }
+    100% {
+        transform: translateX(260%);
+    }
+}

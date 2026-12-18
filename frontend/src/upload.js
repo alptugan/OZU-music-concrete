@@ -32,6 +32,7 @@ async function measureFileLufsClient(file) {
 export function initUploadModal({ getUser, onTrackSaved }) {
     const dialog = document.getElementById("upload-dialog");
     const form = document.getElementById("upload-form");
+    const headerEl = document.getElementById("upload-dialog-header");
     const formFieldsWrap = document.getElementById("upload-form-fields");
     const formErrorEl = document.getElementById("upload-form-error");
     const formErrorTextEl = document.getElementById("upload-form-error-text");
@@ -74,6 +75,8 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const progressWrap = document.getElementById("upload-progress-wrap");
     const progressBar = document.getElementById("upload-progress-bar");
     const progressText = document.getElementById("upload-progress-text");
+    const progressPct = document.getElementById("upload-progress-pct");
+    const progressIcon = document.getElementById("upload-progress-icon");
     const formFooter = document.getElementById("upload-form-footer");
 
     const lufsGatePanel = document.getElementById("upload-lufs-gate");
@@ -88,6 +91,35 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     let adminUsers = [];
     let selectedArtistUserId = null;
     let pendingConfirmTrackId = null;
+    let isSubmitting = false;
+
+    function setUploadingState(active) {
+        isSubmitting = Boolean(active);
+        if (active) {
+            dialog?.classList.add("is-uploading", "max-w-md");
+            dialog?.classList.remove("max-w-xl");
+            dialog?.setAttribute("aria-busy", "true");
+            headerEl?.classList.add("hidden");
+            formFieldsWrap?.classList.add("hidden");
+            formFooter?.classList.add("hidden");
+            lufsGatePanel?.classList.add("hidden");
+            progressWrap?.classList.remove("hidden");
+            if (progressIcon) {
+                progressIcon.textContent = mediaType === "video" ? "movie" : "graphic_eq";
+            }
+        } else {
+            dialog?.classList.remove("is-uploading", "max-w-md");
+            dialog?.classList.add("max-w-xl");
+            dialog?.removeAttribute("aria-busy");
+            headerEl?.classList.remove("hidden");
+            progressWrap?.classList.add("hidden");
+            if (progressBar) {
+                progressBar.style.width = "0%";
+                progressBar.classList.remove("is-indeterminate");
+            }
+            if (progressPct) progressPct.textContent = "0%";
+        }
+    }
 
     function getOrderedSuggestedTags() {
         const seen = new Set();
@@ -639,21 +671,25 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     });
 
     cancelBtn?.addEventListener("click", async () => {
+        if (isSubmitting) return;
         await cleanupUnconfirmedIfNeeded();
         dialog?.close();
     });
     document.getElementById("upload-footer-cancel-btn")?.addEventListener("click", async () => {
+        if (isSubmitting) return;
         await cleanupUnconfirmedIfNeeded();
         dialog?.close();
     });
-    dialog?.addEventListener("cancel", () => {
+    dialog?.addEventListener("cancel", (e) => {
+        if (isSubmitting) {
+            e.preventDefault();
+            return;
+        }
         cleanupUnconfirmedIfNeeded();
     });
 
     function resetProgress() {
-        progressWrap?.classList.add("hidden");
-        if (progressBar) progressBar.style.width = "0%";
-        if (progressText) progressText.textContent = "0%";
+        setUploadingState(false);
     }
 
     function openCreate(defaultMediaType = "audio") {
@@ -662,6 +698,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         editingTrackMeta = null;
         measuredClientLufs = null;
         pendingConfirmTrackId = null;
+        setUploadingState(false);
         form?.reset();
         clearFormError();
         resetProgress();
@@ -702,6 +739,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         editingTrackMeta = track;
         measuredClientLufs = null;
         pendingConfirmTrackId = null;
+        setUploadingState(false);
         form?.reset();
         clearFormError();
         resetProgress();
@@ -864,29 +902,49 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                 formData.append("publishImmediately", "true");
             }
 
-            progressWrap?.classList.remove("hidden");
-            if (progressBar) progressBar.style.width = sourceType === "file" ? "0%" : "100%";
-            if (progressText) {
-                progressText.textContent =
-                    sourceType === "file"
-                        ? "Uploading 0%"
-                        : mediaType === "video"
-                          ? "Importing & transcoding MP4…"
-                          : "Importing & measuring LUFS…";
+            setUploadingState(true);
+            if (sourceType === "file") {
+                if (progressBar) {
+                    progressBar.classList.remove("is-indeterminate");
+                    progressBar.style.width = "0%";
+                }
+                if (progressPct) progressPct.textContent = "0%";
+                if (progressText) {
+                    progressText.textContent = mediaType === "video" ? "Uploading video…" : "Uploading audio…";
+                }
+            } else {
+                if (progressBar) progressBar.classList.add("is-indeterminate");
+                if (progressPct) progressPct.textContent = "Processing";
+                if (progressText) {
+                    progressText.textContent =
+                        mediaType === "video" ? "Importing & transcoding MP4…" : "Importing & measuring LUFS…";
+                }
             }
 
             const createdRes = await apiUploadWithProgress("/api/tracks", formData, (pct) => {
-                if (progressBar) progressBar.style.width = `${pct}%`;
-                if (progressText) {
-                    progressText.textContent =
-                        pct < 100
-                            ? `Uploading ${pct}%`
-                            : mediaType === "video"
-                              ? "Transcoding MP4, extracting poster & LUFS…"
-                              : "Processing audio & measuring LUFS…";
+                if (pct < 100) {
+                    if (progressBar) {
+                        progressBar.classList.remove("is-indeterminate");
+                        progressBar.style.width = `${pct}%`;
+                    }
+                    if (progressPct) progressPct.textContent = `${pct}%`;
+                    if (progressText) {
+                        progressText.textContent = mediaType === "video" ? "Uploading video…" : "Uploading audio…";
+                    }
+                } else {
+                    if (progressBar) progressBar.classList.add("is-indeterminate");
+                    if (progressPct) progressPct.textContent = "Processing";
+                    if (progressText) {
+                        progressText.textContent =
+                            mediaType === "video"
+                                ? "Transcoding MP4, extracting poster & LUFS…"
+                                : "Processing audio & measuring LUFS…";
+                    }
                 }
             });
 
+            if (progressBar) progressBar.classList.add("is-indeterminate");
+            if (progressPct) progressPct.textContent = "Processing";
             if (progressText) {
                 progressText.textContent =
                     mediaType === "video" ? "Finalizing video & acoustic analysis…" : "Measuring loudness (EBU R128)…";
@@ -894,15 +952,18 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             const finalStatus = await pollProcessingStatus(createdRes.track.id);
 
             if (finalStatus.status === "rejected_too_quiet") {
+                setUploadingState(false);
                 showLufsGateError(finalStatus.lufs);
                 return;
             }
 
             if (finalStatus.status === "awaiting_lufs_confirm") {
+                setUploadingState(false);
                 showLufsGateConfirm(finalStatus.track);
                 return;
             }
 
+            setUploadingState(false);
             dialog.close();
             const isApproved = finalStatus.track?.status === "approved";
             const itemLabel = mediaType === "video" ? "Video" : "Track";
@@ -920,6 +981,10 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             );
             onTrackSaved?.(finalStatus.track);
         } catch (err) {
+            if (isSubmitting) {
+                setUploadingState(false);
+                showFormView();
+            }
             showFormError(err.message);
             showToast(err.message, "error");
         } finally {

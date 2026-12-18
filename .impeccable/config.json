@@ -20,6 +20,15 @@
         ],
         "createdAt": "2026-11-27T21:59:28.310Z",
         "reason": "False positive: pre-existing Tailwind typography uses text-4xl md:text-6xl (36-60px) h1 over text-lg/base (16-18px) body"
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "frontend/about.html"
+        ],
+        "createdAt": "2026-12-18T19:38:40.101Z",
+        "reason": "False positive: active file upload and transcoding progress indicator in style.css (not a content marquee)"
       }
     ]
   }
