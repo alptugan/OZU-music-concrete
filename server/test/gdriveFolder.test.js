@@ -10,8 +10,10 @@ import {
     extractArtistFromFilename,
     extractCourseCodes,
     extractGDriveFolderId,
+    getSupportedMediaType,
     isHiddenOrSystemEntry,
     isSupportedAudioFilename,
+    isSupportedVideoFilename,
     parseDriveDate,
     scanGDriveFolder,
     slugifyArtist,
@@ -49,6 +51,13 @@ test("gdriveFolder helpers: URL validation, Moodle name trimming, hidden filter,
     assert.equal(isSupportedAudioFilename("asliyankaya-week2-COD323.mp3"), true);
     assert.equal(isSupportedAudioFilename("cod 323 assgn2.wav"), true);
     assert.equal(isSupportedAudioFilename("readme.pdf"), false);
+    assert.equal(isSupportedVideoFilename("scene_foley.mp4"), true);
+    assert.equal(isSupportedVideoFilename("Animation.MOV"), true);
+    assert.equal(isSupportedVideoFilename("cut.mkv"), true);
+    assert.equal(isSupportedVideoFilename("asliyankaya-week2-COD323.mp3"), false);
+    assert.equal(getSupportedMediaType("asliyankaya-week2-COD323.mp3"), "audio");
+    assert.equal(getSupportedMediaType("scene_foley.mp4"), "video");
+    assert.equal(getSupportedMediaType("readme.pdf"), null);
 
     assert.deepEqual(parseDriveDate("10/19/20"), {
         year: 2020,
@@ -327,76 +336,110 @@ test("generatePseudoTitle returns unique, non-empty, emoji-free titles across ta
     }
 });
 
-test("hash router parses and builds exact view, profile, and admin tab routes", () => {
+test("hash router parses and builds exact view, profile, video, and admin tab routes", () => {
     assert.deepEqual(parseRouteHash(""), {
         view: "featured",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#featured"), {
         view: "featured",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#feed"), {
         view: "feed",
         profileUserId: null,
+        videoId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#videos"), {
+        view: "videos",
+        profileUserId: null,
+        videoId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#video/77"), {
+        view: "video",
+        profileUserId: null,
+        videoId: 77,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#video/abc"), {
+        view: "videos",
+        profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#profile/42"), {
         view: "feed",
         profileUserId: 42,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#mine"), {
         view: "mine",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#admin/queue/approved"), {
         view: "admin",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "approved",
     });
     assert.deepEqual(parseRouteHash("#admin/queue/featured"), {
         view: "admin",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "featured",
     });
     assert.deepEqual(parseRouteHash("#admin/pending"), {
         view: "admin",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#admin/users"), {
         view: "admin",
         profileUserId: null,
+        videoId: null,
         adminPanel: "users",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#admin/tags"), {
         view: "admin",
         profileUserId: null,
+        videoId: null,
         adminPanel: "tags",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#unknown/route"), {
         view: "featured",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
 
     assert.equal(buildRouteHash({ view: "featured" }), "#featured");
     assert.equal(buildRouteHash({ view: "feed" }), "#feed");
+    assert.equal(buildRouteHash({ view: "videos" }), "#videos");
+    assert.equal(buildRouteHash({ view: "video", videoId: 77 }), "#video/77");
     assert.equal(buildRouteHash({ view: "feed", profileUserId: 42 }), "#profile/42");
     assert.equal(buildRouteHash({ view: "mine" }), "#mine");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "pending" }), "#admin/queue/pending");

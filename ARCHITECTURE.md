@@ -85,6 +85,7 @@ Docker Container (Node 24 + Express + ffmpeg + Vite dist)
 OZU-music-concrete/
 ├── ARCHITECTURE.md          # Stack blueprint & system architecture
 ├── DEPLOYMENT.md            # Step-by-step Coolify v4.7+, Cloudflare Tunnel & RustFS guide
+├── LOCAL_TESTING.md         # Local dev startup, Dev Login, QA checklist & test commands
 ├── Dockerfile               # Multi-stage Vite build + Node 24 / ffmpeg runtime
 ├── .env.example             # Environment variable template
 ├── frontend/
@@ -104,6 +105,8 @@ OZU-music-concrete/
     │   └── routes/          # auth.js, users.js, tracks.js, admin.js
     └── test/server.test.js  # End-to-end tests (`node:test`)
 ```
+
+See [LOCAL_TESTING.md](LOCAL_TESTING.md) for full local setup, Dev Login instructions, and manual QA steps.
 
 ```sh
 # Local dev (uses local storage under server/data/ and Dev Login)

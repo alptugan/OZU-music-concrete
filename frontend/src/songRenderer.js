@@ -22,6 +22,7 @@ export async function fetchPublicTracksPage(params = {}) {
     }
     if (params.q) qs.set("q", params.q);
     if (params.featured) qs.set("featured", "1");
+    if (params.mediaType) qs.set("mediaType", params.mediaType);
     if (Number.isInteger(params.limit) && params.limit > 0) {
         qs.set("limit", String(params.limit));
     }
@@ -38,6 +39,11 @@ export async function fetchPublicTracksPage(params = {}) {
         nextOffset: data.nextOffset ?? (data.tracks || []).length,
         facets: data.facets || { totalApproved: 0, totalFeatured: 0, tags: [], tagCounts: {}, archiveTagCounts: {}, years: [] },
     };
+}
+
+export async function fetchTrackById(trackId) {
+    const data = await apiGet(`/api/tracks/${Number(trackId)}`);
+    return data?.track || null;
 }
 
 /**
@@ -418,6 +424,124 @@ export function updateSongCardMeta(card, song) {
     if (playBtn) {
         playBtn.setAttribute("aria-label", `Play ${song.title || "track"}`);
     }
+}
+
+/**
+ * Create and render a 16:9 Sound-for-Picture Video poster card.
+ */
+export function renderVideoCard(video, container, options = {}) {
+    const {
+        showStatus = false,
+        showAdminMeta = false,
+        actionsHtml = "",
+        quickEditHtml = "",
+    } = options;
+
+    const base = import.meta.env.BASE_URL || "/";
+    const defaultCoverUrl = `${base}${DEFAULT_COVER}`;
+    const posterSrc = video.coverUrl || defaultCoverUrl;
+
+    const article = document.createElement("article");
+    article.className =
+        "video-card song-card group relative bg-surface-container-low rounded-xl border border-white/5 hover:border-primary/45 transition-all flex flex-col";
+    article.dataset.songId = video.id;
+    article.dataset.title = (video.title || "").toLowerCase();
+    article.dataset.artist = (video.artist || "").toLowerCase();
+    article.dataset.tags = (video.tags || []).map((t) => t.toLowerCase()).join(",");
+
+    const canWatch = Boolean(video.streamUrl) && video.status !== "processing" && video.status !== "failed";
+    const durationText = Number.isFinite(video.duration) && video.duration > 0 ? formatTime(video.duration) : "—";
+    const hasLufs = typeof video.lufs === "number" && Number.isFinite(video.lufs);
+    const lufsBadgeHtml = hasLufs
+        ? `<span class="px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-mono tabular-nums text-white/90">${video.lufs.toFixed(1)} LUFS</span>`
+        : "";
+
+    const tagsArray = Array.isArray(video.tags) ? video.tags : [];
+    const tagsHtml = tagsArray
+        .map(
+            (tag) =>
+                `<span class="px-1.5 py-0.5 bg-surface-container-highest text-primary text-[9px] uppercase tracking-wider font-bold rounded whitespace-nowrap">${escapeHtml(tag)}</span>`,
+        )
+        .join("");
+
+    const artistEl = video.userId
+        ? `<button type="button" data-artist-user-id="${video.userId}" data-card-artist class="text-xs text-on-surface-variant hover:text-primary transition-colors text-left cursor-pointer underline-offset-4 hover:underline truncate">${escapeHtml(video.artist)}</button>`
+        : `<span data-card-artist class="text-xs text-on-surface-variant truncate">${escapeHtml(video.artist)}</span>`;
+
+    const posterOverlay = canWatch
+        ? `<div class="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent flex items-center justify-center opacity-90 group-hover:opacity-100 transition-opacity">
+             <span class="w-12 h-12 rounded-full bg-black/70 border border-white/25 group-hover:bg-primary group-hover:border-primary group-hover:text-black text-white flex items-center justify-center transition-all group-hover:scale-105 shadow-xl">
+               <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+             </span>
+           </div>`
+        : video.status === "processing"
+          ? `<div class="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2 text-xs text-white/80">
+               <span class="material-symbols-outlined text-2xl text-primary animate-spin">progress_activity</span>
+               <span>Transcoding 1080p MP4…</span>
+             </div>`
+          : `<div class="absolute inset-0 bg-red-950/80 flex flex-col items-center justify-center gap-1.5 p-4 text-center text-xs text-red-200">
+               <span class="material-symbols-outlined text-2xl text-red-400">error</span>
+               <span class="line-clamp-2">${escapeHtml(video.errorMessage || "Video processing failed.")}</span>
+             </div>`;
+
+    const posterInner = `
+        <img data-card-cover src="${escapeHtml(posterSrc)}" alt="${escapeHtml(video.title)} poster"
+            class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+            onerror="this.src='${escapeHtml(defaultCoverUrl)}'" />
+        ${posterOverlay}
+        <div class="absolute bottom-2.5 left-2.5 flex items-center gap-1.5">${lufsBadgeHtml}</div>
+        <div class="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/80 text-[11px] font-mono tabular-nums text-white">${durationText}</div>
+    `;
+
+    const mediaBlock = canWatch
+        ? `<button type="button" data-open-video="${video.id}" aria-label="Watch ${escapeHtml(video.title)}"
+               class="block relative w-full aspect-video overflow-hidden rounded-t-xl bg-surface-container-highest cursor-pointer text-left">
+               ${posterInner}
+           </button>`
+        : `<div class="relative w-full aspect-video overflow-hidden rounded-t-xl bg-surface-container-highest">${posterInner}</div>`;
+
+    const titleInner = `<h2 data-card-title title="${escapeHtml(video.title)}" class="font-headline text-base font-bold tracking-tight leading-snug text-white group-hover:text-primary transition-colors line-clamp-1 min-w-0">${escapeHtml(video.title)}</h2>`;
+    const titleEl = canWatch
+        ? `<button type="button" data-open-video="${video.id}" class="text-left min-w-0 flex-1 cursor-pointer">${titleInner}</button>`
+        : `<div class="min-w-0 flex-1">${titleInner}</div>`;
+
+    const reviewBanner =
+        showStatus && video.status === "rejected" && video.reviewNote
+            ? `<div class="mt-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200">
+                 <strong class="uppercase tracking-wider">Instructor Note:</strong> ${escapeHtml(video.reviewNote)}
+               </div>`
+            : "";
+
+    const adminMetaLine = showAdminMeta
+        ? `<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] text-white/50">
+             ${video.uploaderEmail ? `<span class="truncate"><span class="text-white/30">Email:</span> ${escapeHtml(video.uploaderEmail)}</span>` : ""}
+             <span><span class="text-white/30">Source:</span> ${video.sourceType === "gdrive" ? "Google Drive" : "Direct Upload"}</span>
+           </div>`
+        : "";
+
+    article.innerHTML = `
+        ${quickEditHtml}
+        ${mediaBlock}
+        <div class="p-3.5 sm:p-4 flex flex-col gap-2 flex-1">
+            <div class="flex items-start justify-between gap-2 min-w-0">
+                ${titleEl}
+                ${showStatus ? renderStatusBadge(video) : ""}
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                ${artistEl}
+                <span data-card-year-sep class="text-white/25 text-xs${video.year ? "" : " hidden"}">·</span>
+                <span data-card-year class="text-white/50 text-[11px] font-mono tabular-nums${video.year ? "" : " hidden"}">${video.year ? escapeHtml(String(video.year)) : ""}</span>
+            </div>
+            ${adminMetaLine}
+            <p data-card-description title="${escapeHtml(video.description || "")}" class="text-xs text-on-surface-variant/85 line-clamp-2${video.description ? "" : " hidden"}">${video.description ? escapeHtml(video.description) : ""}</p>
+            <div data-card-tags class="video-card-tags mt-auto pt-1${tagsArray.length > 0 ? "" : " hidden"}">${tagsHtml}</div>
+            ${reviewBanner}
+            ${actionsHtml ? `<div class="flex items-center gap-2 flex-wrap mt-2 pt-2.5 border-t border-white/5">${actionsHtml}</div>` : ""}
+        </div>
+    `;
+
+    container.appendChild(article);
+    return article;
 }
 
 export function escapeHtml(str) {

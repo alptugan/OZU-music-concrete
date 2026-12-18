@@ -589,10 +589,10 @@ function buildWsOptions(container, waveGradient, progressGradient, song, mediaEl
 }
 
 /**
- * Initialize a WaveSurfer player for a song.
- * Uses precomputed peaks + HTML5 <audio> streaming for instant playback without full-file download.
+ * Initialize a WaveSurfer player for a song or video audio track.
+ * Uses precomputed peaks + HTML5 <audio>/<video> streaming for instant playback without full-file download.
  */
-export function initPlayer(song, waveformSelector, { height = 52 } = {}) {
+export function initPlayer(song, waveformSelector, { height = 52, mediaElement = null } = {}) {
     const container = document.querySelector(waveformSelector);
     if (!container) return null;
 
@@ -617,30 +617,47 @@ export function initPlayer(song, waveformSelector, { height = 52 } = {}) {
         : null;
     container.dataset.lufsMode = "normalized";
 
-    // Stream-only HTML5 audio element
-    const audio = new Audio();
-    audio.crossOrigin = "anonymous";
-    audio.preload = hasPrecomputedPeaks ? "metadata" : "auto";
-    audio.controlsList = "nodownload";
-    audio.addEventListener("contextmenu", (e) => e.preventDefault());
-    audio.src = audioUrl;
+    let mediaEl = mediaElement || null;
+    if (mediaEl) {
+        mediaEl.crossOrigin = "anonymous";
+        mediaEl.preload = hasPrecomputedPeaks ? "metadata" : "auto";
+        mediaEl.controlsList = "nodownload";
+        if (!mediaEl.dataset.boundContextMenu) {
+            mediaEl.addEventListener("contextmenu", (e) => e.preventDefault());
+            mediaEl.dataset.boundContextMenu = "1";
+        }
+        if (mediaEl.getAttribute("src") !== audioUrl) {
+            mediaEl.src = audioUrl;
+        }
+    } else {
+        // Stream-only HTML5 audio element
+        mediaEl = new Audio();
+        mediaEl.crossOrigin = "anonymous";
+        mediaEl.preload = hasPrecomputedPeaks ? "metadata" : "auto";
+        mediaEl.controlsList = "nodownload";
+        mediaEl.addEventListener("contextmenu", (e) => e.preventDefault());
+        mediaEl.src = audioUrl;
+    }
 
+    const useProvidedMedia = hasPrecomputedPeaks || Boolean(mediaElement);
     const baseOpts = buildWsOptions(
         container,
         waveGradient,
         progressGradient,
         song,
-        hasPrecomputedPeaks ? audio : undefined,
+        useProvidedMedia ? mediaEl : undefined,
         initialPeaks,
         height,
     );
-    if (!hasPrecomputedPeaks) {
+    if (!useProvidedMedia) {
         delete baseOpts.media;
+        baseOpts.url = audioUrl;
+    } else if (!hasPrecomputedPeaks) {
         baseOpts.url = audioUrl;
     }
 
     const ws = WaveSurfer.create(baseOpts);
-    const resolvedAudioEl = hasPrecomputedPeaks ? audio : ws.getMediaElement?.() || null;
+    const resolvedAudioEl = useProvidedMedia ? mediaEl : ws.getMediaElement?.() || null;
     if (resolvedAudioEl) {
         resolvedAudioEl.crossOrigin = "anonymous";
     }

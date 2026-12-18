@@ -6,19 +6,23 @@
 import "./style.css";
 import { apiDelete, apiGet } from "./api.js";
 import { fetchAuthState, initAuthUi, showToast } from "./auth.js";
+import { computeLufsAdjustment } from "./loudness.js";
 import { initUploadModal } from "./upload.js";
 import { initAdminView } from "./admin.js";
 import {
     escapeHtml,
     fetchPublicTracksPage,
+    fetchTrackById,
     renderSongCard,
     renderTagFilters,
+    renderVideoCard,
     renderYearFilters,
     updateSongCardMeta,
 } from "./songRenderer.js";
 import { parseRouteHash, buildRouteHash } from "./router.js";
 import {
     initPlayer,
+    formatTime,
     toggleSpectrogram,
     setSpectrogramScale,
     togglePlay,
@@ -31,13 +35,17 @@ const FEED_PAGE_SIZE = 12;
 
 let authState = { user: null, authEnabled: false, devAuthEnabled: false, allowedDomains: [] };
 let allSongs = [];
+let allVideos = [];
+let profileVideos = [];
 let featuredSongs = [];
 let myTracksCache = [];
 let activeTags = new Set();
 let activeYears = new Set();
 let searchQuery = "";
-let currentView = "featured"; // "featured" | "feed" | "mine" | "admin"
+let currentView = "featured"; // "featured" | "feed" | "videos" | "video" | "mine" | "admin"
 let profileUserId = null;
+let currentVideoId = null;
+let activeVideoDetail = null;
 let myTracksPollTimer = null;
 
 let feedOffset = 0;
@@ -47,6 +55,15 @@ let feedLoadingMore = false;
 let feedRequestSeq = 0;
 let feedPlayerObserver = null;
 const feedObservedIds = new Set();
+
+let videosOffset = 0;
+let videosTotal = 0;
+let videosHasMore = false;
+let videosLoadingMore = false;
+let videosRequestSeq = 0;
+let videosActiveTags = new Set();
+let videosActiveYears = new Set();
+let videosSearchQuery = "";
 
 let featuredActiveTags = new Set();
 let featuredActiveYears = new Set();
@@ -171,6 +188,25 @@ function updateLoadMoreFooter() {
     }
 }
 
+function updateVideosLoadMoreFooter() {
+    const wrapEl = document.getElementById("videos-load-more-wrap");
+    const statusEl = document.getElementById("videos-load-status");
+    const btnEl = document.getElementById("videos-load-more-btn");
+    if (!wrapEl) return;
+
+    const shouldShowWrap = allVideos.length > 0 && (videosHasMore || videosTotal > FEED_PAGE_SIZE);
+    wrapEl.classList.toggle("hidden", !shouldShowWrap);
+    if (statusEl) {
+        const plural = videosTotal === 1 ? "video" : "videos";
+        statusEl.textContent = `Showing ${allVideos.length} of ${videosTotal} ${plural}`;
+    }
+    if (btnEl) {
+        btnEl.classList.toggle("hidden", !videosHasMore);
+        btnEl.disabled = videosLoadingMore;
+        btnEl.textContent = videosLoadingMore ? "Loading..." : "Load More Videos";
+    }
+}
+
 function renderTagOverviewSummary(el, { label = "Archive overview", total = 0, tagCounts = {} } = {}) {
     if (!el) return;
     const countMap = tagCounts || {};
@@ -218,6 +254,10 @@ function renderTagOverviewSummary(el, { label = "Archive overview", total = 0, t
 }
 
 async function loadFeatured() {
+    const videosWrapEl = document.getElementById("featured-videos-wrap");
+    const videoListEl = document.getElementById("featured-video-list");
+    const audioWrapEl = document.getElementById("featured-audio-wrap");
+    const audioHeadingEl = document.getElementById("featured-audio-heading");
     const listEl = document.getElementById("featured-track-list");
     const loadingEl = document.getElementById("featured-loading");
     const emptyEl = document.getElementById("featured-empty");
@@ -238,6 +278,10 @@ async function loadFeatured() {
 
     destroyAllPlayers();
     listEl.innerHTML = "";
+    if (videoListEl) videoListEl.innerHTML = "";
+    videosWrapEl?.classList.add("hidden");
+    audioHeadingEl?.classList.add("hidden");
+    audioWrapEl?.classList.add("hidden");
     emptyEl?.classList.add("hidden");
     noResultsEl?.classList.add("hidden");
     footerCtaEl?.classList.add("hidden");
@@ -321,12 +365,28 @@ async function loadFeatured() {
             return;
         }
 
-        featuredSongs.forEach((song) => {
-            renderSongCard(song, listEl, {
-                quickEditHtml: buildPublicQuickEditButton(song),
+        const featuredVideos = featuredSongs.filter((t) => t.mediaType === "video");
+        const featuredAudio = featuredSongs.filter((t) => t.mediaType !== "video");
+
+        if (featuredVideos.length > 0 && videoListEl) {
+            videosWrapEl?.classList.remove("hidden");
+            featuredVideos.forEach((video) => {
+                renderVideoCard(video, videoListEl, {
+                    quickEditHtml: buildPublicQuickEditButton(video),
+                });
             });
-        });
-        setupLazyPlayers(featuredSongs, "#featured-track-list");
+        }
+
+        if (featuredAudio.length > 0) {
+            audioWrapEl?.classList.remove("hidden");
+            audioHeadingEl?.classList.toggle("hidden", featuredVideos.length === 0);
+            featuredAudio.forEach((song) => {
+                renderSongCard(song, listEl, {
+                    quickEditHtml: buildPublicQuickEditButton(song),
+                });
+            });
+            setupLazyPlayers(featuredAudio, "#featured-track-list");
+        }
         footerCtaEl?.classList.remove("hidden");
     } catch (err) {
         if (reqId !== featuredRequestSeq) return;
@@ -341,6 +401,8 @@ async function loadFeatured() {
 }
 
 async function loadFeed({ reset = true } = {}) {
+    const profileVideosWrap = document.getElementById("profile-videos-wrap");
+    const profileVideoListEl = document.getElementById("profile-video-list");
     const songListEl = document.getElementById("song-list");
     const loadingEl = document.getElementById("song-list-loading");
     const emptyEl = document.getElementById("song-list-empty");
@@ -362,6 +424,9 @@ async function loadFeed({ reset = true } = {}) {
         destroyAllPlayers();
         songListEl.innerHTML = "";
         allSongs = [];
+        profileVideos = [];
+        if (profileVideoListEl) profileVideoListEl.innerHTML = "";
+        profileVideosWrap?.classList.add("hidden");
         feedOffset = 0;
         feedTotal = 0;
         feedHasMore = false;
@@ -386,8 +451,9 @@ async function loadFeed({ reset = true } = {}) {
             }
         }
 
-        const page = await fetchPublicTracksPage({
+        const pagePromise = fetchPublicTracksPage({
             userId: profileUserId || "",
+            mediaType: "audio",
             tags: Array.from(activeTags),
             years: Array.from(activeYears),
             q: searchQuery,
@@ -395,10 +461,37 @@ async function loadFeed({ reset = true } = {}) {
             offset: reset ? 0 : feedOffset,
         });
 
+        const profileVideosPromise =
+            reset && profileUserId
+                ? fetchPublicTracksPage({
+                      userId: profileUserId,
+                      mediaType: "video",
+                      tags: Array.from(activeTags),
+                      years: Array.from(activeYears),
+                      q: searchQuery,
+                      limit: 50,
+                      offset: 0,
+                  })
+                : null;
+
+        const [page, profileVideoPage] = await Promise.all([pagePromise, profileVideosPromise]);
+
         if (reqId !== feedRequestSeq) return;
 
         loadingEl?.classList.add("hidden");
         feedLoadingMore = false;
+
+        if (reset && profileVideoPage && profileVideoListEl) {
+            profileVideos = profileVideoPage.tracks || [];
+            if (profileVideos.length > 0) {
+                profileVideosWrap?.classList.remove("hidden");
+                profileVideos.forEach((video) => {
+                    renderVideoCard(video, profileVideoListEl, {
+                        quickEditHtml: buildPublicQuickEditButton(video),
+                    });
+                });
+            }
+        }
 
         const tracks = page.tracks || [];
         feedTotal = page.total ?? tracks.length;
@@ -447,7 +540,7 @@ async function loadFeed({ reset = true } = {}) {
             }
         }
 
-        if (reset && tracks.length === 0) {
+        if (reset && tracks.length === 0 && profileVideos.length === 0) {
             const hasActiveFilters = activeTags.size > 0 || activeYears.size > 0 || Boolean(searchQuery);
             if (hasActiveFilters || (page.facets?.totalApproved ?? 0) > 0) {
                 noResultsEl?.classList.remove("hidden");
@@ -482,7 +575,283 @@ async function loadFeed({ reset = true } = {}) {
     }
 }
 
-async function loadMyTracks(uploadModal) {
+async function loadVideos({ reset = true } = {}) {
+    const videoListEl = document.getElementById("video-list");
+    const loadingEl = document.getElementById("video-list-loading");
+    const emptyEl = document.getElementById("video-list-empty");
+    const noResultsEl = document.getElementById("video-list-no-results");
+    const tagFiltersEl = document.getElementById("videos-tag-filters");
+    const yearSectionEl = document.getElementById("videos-year-filter-section");
+    const yearFiltersEl = document.getElementById("videos-year-filters");
+    const clearYearBtn = document.getElementById("videos-clear-year-btn");
+    const statTracks = document.getElementById("videos-stat-tracks");
+    const statTags = document.getElementById("videos-stat-tags");
+
+    if (!videoListEl) return;
+    if (!reset && (!videosHasMore || videosLoadingMore)) return;
+
+    const reqId = reset ? ++videosRequestSeq : videosRequestSeq;
+
+    if (reset) {
+        destroyAllPlayers();
+        videoListEl.innerHTML = "";
+        allVideos = [];
+        videosOffset = 0;
+        videosTotal = 0;
+        videosHasMore = false;
+        videosLoadingMore = false;
+        emptyEl?.classList.add("hidden");
+        noResultsEl?.classList.add("hidden");
+        updateVideosLoadMoreFooter();
+        loadingEl?.classList.remove("hidden");
+    } else {
+        videosLoadingMore = true;
+        updateVideosLoadMoreFooter();
+    }
+
+    try {
+        const page = await fetchPublicTracksPage({
+            mediaType: "video",
+            tags: Array.from(videosActiveTags),
+            years: Array.from(videosActiveYears),
+            q: videosSearchQuery,
+            limit: FEED_PAGE_SIZE,
+            offset: reset ? 0 : videosOffset,
+        });
+
+        if (reqId !== videosRequestSeq) return;
+
+        loadingEl?.classList.add("hidden");
+        videosLoadingMore = false;
+
+        const tracks = page.tracks || [];
+        videosTotal = page.total ?? tracks.length;
+        videosHasMore = Boolean(page.hasMore);
+        videosOffset = page.nextOffset ?? allVideos.length + tracks.length;
+
+        if (reset) {
+            const facets = page.facets || { totalApproved: 0, tags: [], tagCounts: {}, years: [] };
+            renderTagOverviewSummary(document.getElementById("videos-archive-summary"), {
+                label: "Videos overview",
+                total: facets.totalApproved ?? videosTotal,
+                tagCounts: facets.tagCounts || {},
+            });
+            if (statTracks) statTracks.textContent = String(facets.totalApproved ?? videosTotal);
+            if (statTags) statTags.textContent = String((facets.tags || []).length);
+
+            if (yearFiltersEl) {
+                const years = facets.years || [];
+                yearSectionEl?.classList.toggle("hidden", years.length === 0);
+                clearYearBtn?.classList.toggle("hidden", videosActiveYears.size === 0);
+                renderYearFilters(
+                    years,
+                    yearFiltersEl,
+                    (year, isActive) => {
+                        if (isActive) videosActiveYears.add(year);
+                        else videosActiveYears.delete(year);
+                        clearYearBtn?.classList.toggle("hidden", videosActiveYears.size === 0);
+                        loadVideos({ reset: true });
+                    },
+                    videosActiveYears,
+                );
+            }
+
+            if (tagFiltersEl) {
+                renderTagFilters(
+                    facets.tags || [],
+                    tagFiltersEl,
+                    (tag, isActive) => {
+                        if (isActive) videosActiveTags.add(tag);
+                        else videosActiveTags.delete(tag);
+                        loadVideos({ reset: true });
+                    },
+                    videosActiveTags,
+                    facets.tagCounts || {},
+                );
+            }
+        }
+
+        if (reset && tracks.length === 0) {
+            const hasActiveFilters =
+                videosActiveTags.size > 0 || videosActiveYears.size > 0 || Boolean(videosSearchQuery);
+            if (hasActiveFilters || (page.facets?.totalApproved ?? 0) > 0) {
+                noResultsEl?.classList.remove("hidden");
+            } else {
+                emptyEl?.classList.remove("hidden");
+            }
+            updateVideosLoadMoreFooter();
+            return;
+        }
+
+        allVideos = reset ? tracks : allVideos.concat(tracks);
+        tracks.forEach((video) => {
+            renderVideoCard(video, videoListEl, {
+                quickEditHtml: buildPublicQuickEditButton(video),
+            });
+        });
+        updateVideosLoadMoreFooter();
+    } catch (err) {
+        if (reqId !== videosRequestSeq) return;
+        console.error("Failed to load videos:", err);
+        videosLoadingMore = false;
+        loadingEl?.classList.add("hidden");
+        updateVideosLoadMoreFooter();
+        if (reset && emptyEl) {
+            emptyEl.classList.remove("hidden");
+            const msg = emptyEl.querySelector("p");
+            if (msg) msg.textContent = "Failed to load videos. Please try again later.";
+        } else {
+            showToast(err.message || "Failed to load more videos.", "error");
+        }
+    }
+}
+
+async function loadVideoDetail(videoId) {
+    const loadingEl = document.getElementById("video-detail-loading");
+    const errorEl = document.getElementById("video-detail-error");
+    const errorMsgEl = document.getElementById("video-detail-error-msg");
+    const stageEl = document.getElementById("video-detail-stage");
+    const editBtn = document.getElementById("video-detail-edit-btn");
+
+    if (!stageEl) return;
+
+    activeVideoDetail = null;
+    destroyAllPlayers();
+    stageEl.innerHTML = "";
+    errorEl?.classList.add("hidden");
+    editBtn?.classList.add("hidden");
+    loadingEl?.classList.remove("hidden");
+
+    try {
+        const video = await fetchTrackById(videoId);
+        if (currentView !== "video" || Number(currentVideoId) !== Number(videoId)) return;
+
+        activeVideoDetail = video;
+        loadingEl?.classList.add("hidden");
+        editBtn?.classList.toggle("hidden", authState.user?.role !== "admin");
+
+        const base = import.meta.env.BASE_URL || "/";
+        const defaultCoverUrl = `${base}covers/default.svg`;
+        const canPlay = Boolean(video.streamUrl) && video.status !== "processing" && video.status !== "failed";
+        const initialLufsAdj = computeLufsAdjustment(video.lufs);
+        const durationText = Number.isFinite(video.duration) && video.duration > 0 ? formatTime(video.duration) : "—";
+        const hasLufs = typeof video.lufs === "number" && Number.isFinite(video.lufs);
+        const lufsBadgeHtml = hasLufs
+            ? `<span class="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[11px] font-mono tabular-nums text-white/80">${video.lufs.toFixed(1)} LUFS</span>`
+            : "";
+
+        const tagsArray = Array.isArray(video.tags) ? video.tags : [];
+        const tagsHtml = tagsArray
+            .map(
+                (tag) =>
+                    `<span class="px-2 py-0.5 bg-surface-container-highest text-primary text-[10px] uppercase tracking-wider font-bold rounded whitespace-nowrap">${escapeHtml(tag)}</span>`,
+            )
+            .join("");
+
+        const artistEl = video.userId
+            ? `<button type="button" data-artist-user-id="${video.userId}" data-card-artist class="text-sm text-on-surface-variant hover:text-primary transition-colors text-left cursor-pointer underline-offset-4 hover:underline">${escapeHtml(video.artist)}</button>`
+            : `<span data-card-artist class="text-sm text-on-surface-variant">${escapeHtml(video.artist)}</span>`;
+
+        const videoStageHtml = canPlay
+            ? `<div class="rounded-xl overflow-hidden bg-black border border-white/10 shadow-2xl">
+                 <video id="cinema-video-${video.id}" src="${escapeHtml(video.streamUrl)}" poster="${escapeHtml(video.coverUrl || defaultCoverUrl)}" controls playsinline preload="metadata" crossorigin="anonymous" class="w-full aspect-video bg-black"></video>
+               </div>`
+            : `<div class="aspect-video rounded-xl bg-surface-container-highest border border-white/10 flex flex-col items-center justify-center gap-2 p-6 text-center text-white/75">
+                 <span class="material-symbols-outlined text-4xl ${video.status === "failed" ? "text-red-400" : "text-primary animate-spin"}">${video.status === "failed" ? "error" : "progress_activity"}</span>
+                 <p class="text-sm">${escapeHtml(video.status === "failed" ? video.errorMessage || "Video processing failed." : "Transcoding 1080p MP4…")}</p>
+               </div>`;
+
+        const controlsHtml = canPlay
+            ? `<div class="song-card-wave-row mt-5">
+                 <button type="button" data-play-id="${video.id}" aria-label="Play ${escapeHtml(video.title)}"
+                   class="w-10 h-10 rounded-full bg-white/5 border border-white/10 hover:bg-primary hover:text-black flex items-center justify-center transition-all flex-shrink-0 cursor-pointer">
+                   <span id="play-icon-${video.id}" class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+                 </button>
+                 <div id="waveform-${video.id}" class="waveform-container flex-1 min-w-0"></div>
+               </div>
+               <div class="song-card-spec min-w-0">
+                 <div id="spectrogram-wrapper-${video.id}" class="spectrogram-wrapper">
+                   <div id="spectrogram-${video.id}" class="spectrogram-container"></div>
+                 </div>
+               </div>
+               <div class="song-card-transport flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-3 pt-3 border-t border-white/5 min-w-0">
+                 <div class="song-card-controls flex flex-wrap items-center gap-1.5 min-w-0">
+                   <button type="button" data-toggle-id="${video.id}"
+                     class="view-toggle-btn studio-pill-btn inline-flex items-center gap-1 h-7 px-2 rounded-md bg-white/5 border border-white/10 hover:bg-white/10 text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+                     aria-label="Toggle spectrogram view">
+                     <span class="material-symbols-outlined text-[15px] leading-none">equalizer</span>
+                     <span class="view-label text-[10px] uppercase font-bold tracking-wider">Spectrogram</span>
+                   </button>
+                   <div data-spec-scale-group="${video.id}"
+                     class="spec-scale-group hidden h-7 rounded-md bg-surface-container-highest border border-white/10 p-0.5 text-[10px] font-bold uppercase tracking-wider flex-shrink-0">
+                     <button type="button" data-spec-scale="logarithmic" data-song-id="${video.id}"
+                       class="h-full px-1.5 rounded bg-primary text-black cursor-pointer transition-colors">Log</button>
+                     <button type="button" data-spec-scale="linear" data-song-id="${video.id}"
+                       class="h-full px-1.5 rounded text-white/60 hover:text-white cursor-pointer transition-colors">Linear</button>
+                   </div>
+                   <button type="button" data-lufs-toggle="${video.id}" aria-pressed="true"
+                     title="Loudness normalization ON (-14.0 LUFS target, ${escapeHtml(initialLufsAdj.label)}). Click to bypass."
+                     class="lufs-toggle-btn studio-pill-btn active inline-flex items-center gap-1 h-7 px-2 rounded-md border text-on-surface-variant hover:text-white transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+                     aria-label="Toggle LUFS loudness adjustment">
+                     <span class="material-symbols-outlined text-[15px] leading-none">tune</span>
+                     <span class="lufs-label text-[10px] uppercase font-bold tracking-wider">LUFS</span>
+                     <span class="lufs-gain-readout text-[10px] font-mono tabular-nums opacity-90">${escapeHtml(initialLufsAdj.label)}</span>
+                   </button>
+                 </div>
+                 <div class="song-card-telemetry flex items-center gap-2 ml-auto text-on-surface-variant whitespace-nowrap tabular-nums">
+                   ${lufsBadgeHtml}
+                   <div class="h-7 inline-flex items-center gap-1 text-[11px] font-mono tabular-nums">
+                     <span id="time-${video.id}">0:00</span>
+                     <span class="text-white/25">/</span>
+                     <span id="duration-${video.id}">${durationText}</span>
+                   </div>
+                 </div>
+               </div>`
+            : "";
+
+        const card = document.createElement("article");
+        card.className = "cinema-stage-card song-card bg-surface-container-low rounded-2xl border border-white/10 p-4 sm:p-6";
+        card.dataset.songId = String(video.id);
+        card.innerHTML = `
+            ${videoStageHtml}
+            <div class="mt-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                <div class="min-w-0">
+                    <h1 data-card-title class="font-headline text-xl sm:text-3xl font-black tracking-tight text-white">${escapeHtml(video.title)}</h1>
+                    <div class="flex items-center gap-2 flex-wrap mt-1.5">
+                        ${artistEl}
+                        <span data-card-year-sep class="text-white/25 text-xs${video.year ? "" : " hidden"}">·</span>
+                        <span data-card-year class="text-white/50 text-xs font-mono tabular-nums${video.year ? "" : " hidden"}">${video.year ? escapeHtml(String(video.year)) : ""}</span>
+                    </div>
+                </div>
+                <div data-card-tags class="video-card-tags flex flex-wrap gap-1.5${tagsArray.length > 0 ? "" : " hidden"}">
+                    ${tagsHtml}
+                </div>
+            </div>
+            <p data-card-description class="text-sm text-on-surface-variant/90 mt-3 whitespace-pre-line${video.description ? "" : " hidden"}">${video.description ? escapeHtml(video.description) : ""}</p>
+            ${controlsHtml}
+        `;
+        stageEl.appendChild(card);
+
+        if (canPlay) {
+            const videoEl = card.querySelector(`#cinema-video-${video.id}`);
+            if (videoEl) {
+                initPlayer(video, `#video-detail-stage #waveform-${video.id}`, {
+                    height: 60,
+                    mediaElement: videoEl,
+                });
+            }
+        }
+    } catch (err) {
+        if (currentView !== "video" || Number(currentVideoId) !== Number(videoId)) return;
+        loadingEl?.classList.add("hidden");
+        if (errorMsgEl) {
+            errorMsgEl.textContent = err.message || "Video could not be loaded.";
+        }
+        errorEl?.classList.remove("hidden");
+    }
+}
+
+async function loadMyTracks(uploadModal, onOpenVideo) {
     const listEl = document.getElementById("my-tracks-list");
     const emptyEl = document.getElementById("my-tracks-empty");
     if (!listEl) return;
@@ -511,15 +880,30 @@ async function loadMyTracks(uploadModal) {
                 <button type="button" data-my-edit="${track.id}" class="px-3 py-1.5 rounded bg-white/5 text-white/80 border border-white/10 hover:bg-white/10 text-xs font-bold uppercase tracking-wider cursor-pointer">Edit</button>
                 <button type="button" data-my-delete="${track.id}" class="px-3 py-1.5 rounded bg-red-500/15 text-red-300 border border-red-500/25 hover:bg-red-500/25 text-xs font-bold uppercase tracking-wider cursor-pointer">Delete</button>
             `;
-            renderSongCard(track, listEl, {
-                showStatus: true,
-                actionsHtml,
-            });
+            if (track.mediaType === "video") {
+                renderVideoCard(track, listEl, {
+                    showStatus: true,
+                    actionsHtml,
+                });
+            } else {
+                renderSongCard(track, listEl, {
+                    showStatus: true,
+                    actionsHtml,
+                });
+            }
         });
 
-        setupLazyPlayers(tracks, "#my-tracks-list");
+        setupLazyPlayers(
+            tracks.filter((t) => t.mediaType !== "video"),
+            "#my-tracks-list",
+        );
 
         listEl.onclick = async (e) => {
+            const openVideoBtn = e.target.closest("[data-open-video]");
+            if (openVideoBtn) {
+                onOpenVideo?.(Number(openVideoBtn.dataset.openVideo));
+                return;
+            }
             const playBtn = e.target.closest("[data-play-id]");
             if (playBtn) {
                 togglePlay(Number(playBtn.dataset.playId));
@@ -554,7 +938,7 @@ async function loadMyTracks(uploadModal) {
                 try {
                     await apiDelete(`/api/tracks/${id}`);
                     showToast("Track deleted.", "info");
-                    await loadMyTracks(uploadModal);
+                    await loadMyTracks(uploadModal, onOpenVideo);
                 } catch (err) {
                     showToast(err.message, "error");
                 }
@@ -562,7 +946,7 @@ async function loadMyTracks(uploadModal) {
         };
 
         if (tracks.some((t) => t.status === "processing") && currentView === "mine") {
-            myTracksPollTimer = setTimeout(() => loadMyTracks(uploadModal), 2500);
+            myTracksPollTimer = setTimeout(() => loadMyTracks(uploadModal, onOpenVideo), 2500);
         }
     } catch (err) {
         showToast(err.message, "error");
@@ -570,8 +954,9 @@ async function loadMyTracks(uploadModal) {
 }
 
 function updateNavStyles(view) {
+    const activeNavKey = view === "video" ? "videos" : view;
     document.querySelectorAll(".nav-link").forEach((el) => {
-        const isActive = el.dataset.nav === view;
+        const isActive = el.dataset.nav === activeNavKey;
         el.classList.toggle("text-primary", isActive);
         el.classList.toggle("border-b-2", isActive);
         el.classList.toggle("border-primary", isActive);
@@ -579,13 +964,19 @@ function updateNavStyles(view) {
         el.classList.toggle("text-white/60", !isActive);
     });
     document.querySelectorAll(".mobile-nav-link").forEach((el) => {
-        const isActive = el.dataset.nav === view;
+        const isActive = el.dataset.nav === activeNavKey;
         el.classList.toggle("text-primary", isActive);
         el.classList.toggle("text-white/60", !isActive);
     });
 }
 
-function handlePublicCardClick(e, { onArtistSelect, onEditTrack } = {}) {
+function handlePublicCardClick(e, { onArtistSelect, onEditTrack, onOpenVideo } = {}) {
+    const openVideoBtn = e.target.closest("[data-open-video]");
+    if (openVideoBtn) {
+        onOpenVideo?.(Number(openVideoBtn.dataset.openVideo));
+        return;
+    }
+
     const artistBtn = e.target.closest("[data-artist-user-id]");
     if (artistBtn) {
         onArtistSelect?.(Number(artistBtn.dataset.artistUserId));
@@ -624,18 +1015,30 @@ function handlePublicCardClick(e, { onArtistSelect, onEditTrack } = {}) {
 
 async function init() {
     const featuredSection = document.getElementById("featured-section");
+    const featuredVideoListEl = document.getElementById("featured-video-list");
     const featuredListEl = document.getElementById("featured-track-list");
     const feedSection = document.getElementById("feed-section");
+    const profileVideoListEl = document.getElementById("profile-video-list");
+    const videosSection = document.getElementById("videos-section");
+    const videoListEl = document.getElementById("video-list");
+    const videoDetailSection = document.getElementById("video-detail-section");
+    const videoDetailStageEl = document.getElementById("video-detail-stage");
+    const videoDetailShareBtn = document.getElementById("video-detail-share-btn");
+    const videoDetailEditBtn = document.getElementById("video-detail-edit-btn");
     const myTracksSection = document.getElementById("my-tracks-section");
     const adminSection = document.getElementById("admin-section");
     const songListEl = document.getElementById("song-list");
     const searchInput = document.getElementById("search");
     const featuredSearchInput = document.getElementById("featured-search");
+    const videosSearchInput = document.getElementById("videos-search");
     const clearProfileBtn = document.getElementById("clear-profile-filter-btn");
     const clearYearBtn = document.getElementById("clear-year-filter-btn");
     const featuredClearYearBtn = document.getElementById("featured-clear-year-btn");
+    const videosClearYearBtn = document.getElementById("videos-clear-year-btn");
     const loadMoreBtn = document.getElementById("feed-load-more-btn");
     const scrollSentinelEl = document.getElementById("feed-scroll-sentinel");
+    const videosLoadMoreBtn = document.getElementById("videos-load-more-btn");
+    const videosScrollSentinelEl = document.getElementById("videos-scroll-sentinel");
     const myTracksUploadBtn = document.getElementById("my-tracks-upload-btn");
     const adminPendingBadge = document.getElementById("admin-pending-badge");
 
@@ -649,12 +1052,14 @@ async function init() {
     let adminView;
     let searchDebounceTimer = null;
     let featuredSearchDebounceTimer = null;
+    let videosSearchDebounceTimer = null;
 
     function syncRouteHash({ replace = false } = {}) {
         const adminState = adminView?.getState?.() || { panel: "queue", status: "pending" };
         const nextHash = buildRouteHash({
             view: currentView,
             profileUserId,
+            videoId: currentVideoId,
             adminPanel: adminState.panel,
             adminStatus: adminState.status,
         });
@@ -682,8 +1087,21 @@ async function init() {
         if (view !== "admin") {
             adminView?.resetMiniPlayer?.();
         }
-        if (view !== "featured" && featuredListEl) featuredListEl.innerHTML = "";
-        if (view !== "feed" && songListEl) songListEl.innerHTML = "";
+        if (view !== "featured") {
+            if (featuredListEl) featuredListEl.innerHTML = "";
+            if (featuredVideoListEl) featuredVideoListEl.innerHTML = "";
+        }
+        if (view !== "feed") {
+            if (songListEl) songListEl.innerHTML = "";
+            if (profileVideoListEl) profileVideoListEl.innerHTML = "";
+        }
+        if (view !== "videos" && videoListEl) {
+            videoListEl.innerHTML = "";
+        }
+        if (view !== "video" && videoDetailStageEl) {
+            videoDetailStageEl.innerHTML = "";
+            activeVideoDetail = null;
+        }
         const myListEl = document.getElementById("my-tracks-list");
         if (view !== "mine" && myListEl) myListEl.innerHTML = "";
         const adminListEl = document.getElementById("admin-track-list");
@@ -694,6 +1112,8 @@ async function init() {
 
         featuredSection?.classList.toggle("hidden", view !== "featured");
         feedSection?.classList.toggle("hidden", view !== "feed");
+        videosSection?.classList.toggle("hidden", view !== "videos");
+        videoDetailSection?.classList.toggle("hidden", view !== "video");
         myTracksSection?.classList.toggle("hidden", view !== "mine");
         adminSection?.classList.toggle("hidden", view !== "admin");
 
@@ -705,11 +1125,32 @@ async function init() {
             await loadFeatured();
         } else if (view === "feed") {
             await loadFeed({ reset: true });
+        } else if (view === "videos") {
+            await loadVideos({ reset: true });
+        } else if (view === "video") {
+            await loadVideoDetail(currentVideoId);
         } else if (view === "mine") {
-            await loadMyTracks(uploadModal);
+            await loadMyTracks(uploadModal, openVideoDetail);
         } else if (view === "admin") {
             await adminView.load();
         }
+    }
+
+    function openVideoDetail(videoId) {
+        if (!videoId) return;
+        currentVideoId = Number(videoId);
+        switchView("video");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function goToArtistProfile(userId) {
+        profileUserId = Number(userId);
+        activeTags.clear();
+        activeYears.clear();
+        searchQuery = "";
+        if (searchInput) searchInput.value = "";
+        switchView("feed");
+        window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
     uploadModal = initUploadModal({
@@ -722,13 +1163,32 @@ async function init() {
                 if (currentView === "admin" && adminView.updateTrackInPlace(payload.track)) {
                     return;
                 }
+                if (currentView === "video" && activeVideoDetail?.id === payload.track.id) {
+                    activeVideoDetail = { ...activeVideoDetail, ...payload.track };
+                    const stageCard = videoDetailStageEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
+                    if (stageCard) {
+                        updateSongCardMeta(stageCard, activeVideoDetail);
+                        return;
+                    }
+                }
+                if (currentView === "videos") {
+                    const idx = allVideos.findIndex((t) => t.id === payload.track.id);
+                    const vidCard = videoListEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
+                    if (idx !== -1 && vidCard) {
+                        allVideos[idx] = { ...allVideos[idx], ...payload.track };
+                        updateSongCardMeta(vidCard, allVideos[idx]);
+                        return;
+                    }
+                }
                 if (currentView === "featured") {
                     if (!payload.track.featured) {
                         await loadFeatured();
                         return;
                     }
                     const idx = featuredSongs.findIndex((t) => t.id === payload.track.id);
-                    const featuredCard = featuredListEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
+                    const featuredCard =
+                        featuredListEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`) ||
+                        featuredVideoListEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
                     if (idx !== -1 && featuredCard) {
                         featuredSongs[idx] = { ...featuredSongs[idx], ...payload.track };
                         updateSongCardMeta(featuredCard, featuredSongs[idx]);
@@ -736,11 +1196,18 @@ async function init() {
                     }
                 }
                 if (currentView === "feed") {
-                    const idx = allSongs.findIndex((t) => t.id === payload.track.id);
+                    const songIdx = allSongs.findIndex((t) => t.id === payload.track.id);
                     const feedCard = songListEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
-                    if (idx !== -1 && feedCard) {
-                        allSongs[idx] = { ...allSongs[idx], ...payload.track };
-                        updateSongCardMeta(feedCard, allSongs[idx]);
+                    if (songIdx !== -1 && feedCard) {
+                        allSongs[songIdx] = { ...allSongs[songIdx], ...payload.track };
+                        updateSongCardMeta(feedCard, allSongs[songIdx]);
+                        return;
+                    }
+                    const profVidIdx = profileVideos.findIndex((t) => t.id === payload.track.id);
+                    const profVidCard = profileVideoListEl?.querySelector(`.song-card[data-song-id="${payload.track.id}"]`);
+                    if (profVidIdx !== -1 && profVidCard) {
+                        profileVideos[profVidIdx] = { ...profileVideos[profVidIdx], ...payload.track };
+                        updateSongCardMeta(profVidCard, profileVideos[profVidIdx]);
                         return;
                     }
                 }
@@ -757,9 +1224,11 @@ async function init() {
                 }
             }
             if (currentView === "mine") {
-                await loadMyTracks(uploadModal);
+                await loadMyTracks(uploadModal, openVideoDetail);
             } else if (currentView === "admin") {
                 await adminView.load();
+            } else if (currentView === "video" && currentVideoId) {
+                await loadVideoDetail(currentVideoId);
             } else if (authState.user) {
                 await switchView("mine");
             }
@@ -771,21 +1240,15 @@ async function init() {
         onArchiveChanged: () => {
             if (currentView === "featured") loadFeatured();
             if (currentView === "feed") loadFeed({ reset: true });
+            if (currentView === "videos") loadVideos({ reset: true });
         },
         onPendingCountChanged: (count) => {
             if (!adminPendingBadge) return;
             adminPendingBadge.textContent = String(count);
             adminPendingBadge.classList.toggle("hidden", count <= 0);
         },
-        onViewUserProfile: (userId) => {
-            profileUserId = Number(userId);
-            activeTags.clear();
-            activeYears.clear();
-            searchQuery = "";
-            if (searchInput) searchInput.value = "";
-            switchView("feed");
-            window.scrollTo({ top: 0, behavior: "smooth" });
-        },
+        onViewUserProfile: goToArtistProfile,
+        onOpenVideo: openVideoDetail,
         onStateChange: () => {
             if (currentView === "admin") {
                 syncRouteHash();
@@ -796,20 +1259,23 @@ async function init() {
     async function applyRouteFromHash({ replaceInvalid = false } = {}) {
         const parsed = parseRouteHash(window.location.hash);
         let targetView = parsed.view;
-        let nextProfileUserId = parsed.profileUserId;
+        const nextProfileUserId = parsed.profileUserId;
+        const nextVideoId = parsed.videoId;
         let redirected = false;
 
         if (targetView === "admin" && authState.user?.role !== "admin") {
             targetView = "featured";
-            nextProfileUserId = null;
             redirected = true;
         } else if (targetView === "mine" && !authState.user) {
             targetView = "featured";
-            nextProfileUserId = null;
+            redirected = true;
+        } else if (targetView === "video" && !nextVideoId) {
+            targetView = "videos";
             redirected = true;
         }
 
         profileUserId = targetView === "feed" ? nextProfileUserId : null;
+        currentVideoId = targetView === "video" ? nextVideoId : null;
         if (targetView === "admin") {
             adminView.setState({ panel: parsed.adminPanel, status: parsed.adminStatus });
         }
@@ -822,7 +1288,7 @@ async function init() {
 
     initAuthUi({
         authState,
-        onOpenUpload: () => uploadModal.openCreate(),
+        onOpenUpload: () => uploadModal.openCreate(currentView === "videos" || currentView === "video" ? "video" : "audio"),
         onNavigate: (view) => switchView(view),
         onUserUpdated: async (user) => {
             authState.user = user;
@@ -833,8 +1299,12 @@ async function init() {
                 await loadFeatured();
             } else if (currentView === "feed") {
                 await loadFeed({ reset: true });
+            } else if (currentView === "videos") {
+                await loadVideos({ reset: true });
+            } else if (currentView === "video" && currentVideoId) {
+                await loadVideoDetail(currentVideoId);
             } else if (currentView === "mine" && user) {
-                await loadMyTracks(uploadModal);
+                await loadMyTracks(uploadModal, openVideoDetail);
             } else if (!user) {
                 await switchView("featured");
             }
@@ -858,7 +1328,7 @@ async function init() {
         }
     });
 
-    myTracksUploadBtn?.addEventListener("click", () => uploadModal.openCreate());
+    myTracksUploadBtn?.addEventListener("click", () => uploadModal.openCreate("audio"));
 
     clearProfileBtn?.addEventListener("click", () => {
         profileUserId = null;
@@ -878,8 +1348,18 @@ async function init() {
         loadFeatured();
     });
 
+    videosClearYearBtn?.addEventListener("click", () => {
+        videosActiveYears.clear();
+        videosClearYearBtn.classList.add("hidden");
+        loadVideos({ reset: true });
+    });
+
     loadMoreBtn?.addEventListener("click", () => {
         loadFeed({ reset: false });
+    });
+
+    videosLoadMoreBtn?.addEventListener("click", () => {
+        loadVideos({ reset: false });
     });
 
     if (scrollSentinelEl) {
@@ -899,22 +1379,54 @@ async function init() {
         scrollObserver.observe(scrollSentinelEl);
     }
 
-    // Featured & Feed card click delegation
+    if (videosScrollSentinelEl) {
+        const videosScrollObserver = new IntersectionObserver(
+            (entries) => {
+                if (
+                    entries.some((entry) => entry.isIntersecting) &&
+                    currentView === "videos" &&
+                    videosHasMore &&
+                    !videosLoadingMore
+                ) {
+                    loadVideos({ reset: false });
+                }
+            },
+            { rootMargin: "350px" },
+        );
+        videosScrollObserver.observe(videosScrollSentinelEl);
+    }
+
+    // Featured, Feed, Videos & Cinema Stage card click delegation
     featuredListEl?.addEventListener("click", (e) => {
         handlePublicCardClick(e, {
-            onArtistSelect: (userId) => {
-                profileUserId = userId;
-                activeTags.clear();
-                activeYears.clear();
-                searchQuery = "";
-                if (searchInput) searchInput.value = "";
-                switchView("feed");
-                window.scrollTo({ top: 0, behavior: "smooth" });
-            },
+            onArtistSelect: goToArtistProfile,
             onEditTrack: (trackId) => {
                 const target = featuredSongs.find((t) => t.id === trackId);
                 if (target) uploadModal.openEdit(target);
             },
+            onOpenVideo: openVideoDetail,
+        });
+    });
+
+    featuredVideoListEl?.addEventListener("click", (e) => {
+        handlePublicCardClick(e, {
+            onArtistSelect: goToArtistProfile,
+            onEditTrack: (trackId) => {
+                const target = featuredSongs.find((t) => t.id === trackId);
+                if (target) uploadModal.openEdit(target);
+            },
+            onOpenVideo: openVideoDetail,
+        });
+    });
+
+    profileVideoListEl?.addEventListener("click", (e) => {
+        handlePublicCardClick(e, {
+            onArtistSelect: goToArtistProfile,
+            onEditTrack: (trackId) => {
+                const target = profileVideos.find((t) => t.id === trackId);
+                if (target) uploadModal.openEdit(target);
+            },
+            onOpenVideo: openVideoDetail,
         });
     });
 
@@ -932,7 +1444,44 @@ async function init() {
                 const target = allSongs.find((t) => t.id === trackId);
                 if (target) uploadModal.openEdit(target);
             },
+            onOpenVideo: openVideoDetail,
         });
+    });
+
+    videoListEl?.addEventListener("click", (e) => {
+        handlePublicCardClick(e, {
+            onArtistSelect: goToArtistProfile,
+            onEditTrack: (trackId) => {
+                const target = allVideos.find((t) => t.id === trackId);
+                if (target) uploadModal.openEdit(target);
+            },
+            onOpenVideo: openVideoDetail,
+        });
+    });
+
+    videoDetailStageEl?.addEventListener("click", (e) => {
+        handlePublicCardClick(e, {
+            onArtistSelect: goToArtistProfile,
+            onEditTrack: (trackId) => {
+                if (activeVideoDetail?.id === trackId) uploadModal.openEdit(activeVideoDetail);
+            },
+            onOpenVideo: openVideoDetail,
+        });
+    });
+
+    videoDetailShareBtn?.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(window.location.href);
+            showToast("Video link copied!", "info");
+        } catch {
+            showToast("Copy the URL from your address bar to share.", "info");
+        }
+    });
+
+    videoDetailEditBtn?.addEventListener("click", () => {
+        if (activeVideoDetail) {
+            uploadModal.openEdit(activeVideoDetail);
+        }
     });
 
     searchInput?.addEventListener("input", (e) => {
@@ -951,6 +1500,16 @@ async function init() {
         featuredSearchDebounceTimer = setTimeout(() => {
             if (currentView === "featured") {
                 loadFeatured();
+            }
+        }, 220);
+    });
+
+    videosSearchInput?.addEventListener("input", (e) => {
+        videosSearchQuery = e.target.value.toLowerCase().trim();
+        clearTimeout(videosSearchDebounceTimer);
+        videosSearchDebounceTimer = setTimeout(() => {
+            if (currentView === "videos") {
+                loadVideos({ reset: true });
             }
         }, 220);
     });

@@ -14,6 +14,8 @@ export const AUDIO_EXTENSIONS = new Set([
     ".webm",
 ]);
 
+export const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".m4v", ".mkv"]);
+
 const COURSE_CODE_REGEX = /(?:^|[^a-z0-9])(COD|VA|CS|ARCH|IND|DES|COM)[\s._-]?(\d{3})(?:[^a-z0-9]|$)/gi;
 const COURSE_TOKEN_PAIR_REGEX = /^(COD|VA|CS|ARCH|IND|DES|COM)(\d{3})$/i;
 const COURSE_DEPT_SET = new Set(["cod", "va", "cs", "arch", "ind", "des", "com"]);
@@ -295,6 +297,23 @@ export function isHiddenOrSystemEntry(name) {
 export function isSupportedAudioFilename(name) {
     const ext = path.extname(String(name || "").trim()).toLowerCase();
     return AUDIO_EXTENSIONS.has(ext);
+}
+
+/**
+ * Return true when filename has a supported video extension.
+ */
+export function isSupportedVideoFilename(name) {
+    const ext = path.extname(String(name || "").trim()).toLowerCase();
+    return VIDEO_EXTENSIONS.has(ext);
+}
+
+/**
+ * Classify a supported media filename as "audio" | "video" | null.
+ */
+export function getSupportedMediaType(name) {
+    if (isSupportedVideoFilename(name)) return "video";
+    if (isSupportedAudioFilename(name)) return "audio";
+    return null;
 }
 
 function makeParsedDate(year, month, day) {
@@ -647,11 +666,12 @@ export async function scanGDriveFolder(
                 continue;
             }
 
-            if (!isSupportedAudioFilename(entry.name)) {
+            const mediaType = getSupportedMediaType(entry.name);
+            if (!mediaType) {
                 skipped.push({
                     fileId: entry.id,
                     name: entry.name,
-                    reason: "non_audio",
+                    reason: "non_media",
                     folderPath: pathParts.join(" / "),
                 });
                 continue;
@@ -667,6 +687,7 @@ export async function scanGDriveFolder(
                 fileId: entry.id,
                 gdriveUrl: `https://drive.google.com/file/d/${entry.id}/view`,
                 filename,
+                mediaType,
                 artistName: artist,
                 title: cleanTrackTitle(filename, { artistName: artist, rootFolderTitle: rootTitle }),
                 year: parsedDate?.year ?? now.getUTCFullYear(),

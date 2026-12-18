@@ -44,6 +44,9 @@ function extFromContentDisposition(header) {
     return ext && /^\.[a-z0-9]{2,5}$/.test(ext) ? ext : null;
 }
 
+export const VIDEO_FILE_EXTS = new Set([".mp4", ".mov", ".m4v", ".mkv"]);
+const ATTACHED_PIC_CODECS = new Set(["mjpeg", "png", "bmp", "webp", "gif"]);
+
 function extFromMimeType(mime) {
     const clean = (mime || "").split(";")[0].trim().toLowerCase();
     switch (clean) {
@@ -68,7 +71,16 @@ function extFromMimeType(mime) {
         case "audio/x-aiff":
             return ".aiff";
         case "audio/webm":
+        case "video/webm":
             return ".webm";
+        case "video/mp4":
+            return ".mp4";
+        case "video/quicktime":
+            return ".mov";
+        case "video/x-m4v":
+            return ".m4v";
+        case "video/x-matroska":
+            return ".mkv";
         default:
             return null;
     }
@@ -173,14 +185,14 @@ function runCommand(bin, args) {
 }
 
 /**
- * Inspect media file via ffprobe to verify it contains valid audio and get duration.
+ * Inspect media file via ffprobe to verify audio/video streams (ignoring attached cover pictures) and duration.
  */
-export async function probeAudio(filePath) {
+export async function probeMedia(filePath) {
     const { stdout } = await runCommand("ffprobe", [
         "-v",
         "error",
         "-show_entries",
-        "format=duration:stream=codec_type",
+        "format=duration:stream=codec_type,codec_name,width,height:stream_disposition=attached_pic",
         "-of",
         "json",
         filePath,
@@ -190,21 +202,42 @@ export async function probeAudio(filePath) {
     try {
         info = JSON.parse(stdout);
     } catch {
-        throw new Error("Could not parse audio metadata.");
+        throw new Error("Could not parse media metadata.");
     }
 
     const streams = Array.isArray(info.streams) ? info.streams : [];
     const hasAudio = streams.some((s) => s.codec_type === "audio");
-    if (!hasAudio) {
-        throw new Error("Uploaded file does not contain a valid audio stream.");
-    }
+    const videoStream = streams.find(
+        (s) =>
+            s.codec_type === "video" &&
+            s.disposition?.attached_pic !== 1 &&
+            !ATTACHED_PIC_CODECS.has(String(s.codec_name || "").toLowerCase()),
+    );
+    const hasVideo = Boolean(videoStream);
 
     const duration = Number(info.format?.duration);
     if (!Number.isFinite(duration) || duration <= 0) {
-        throw new Error("Audio duration could not be determined.");
+        throw new Error("Media duration could not be determined.");
     }
 
-    return { duration };
+    return {
+        duration,
+        hasAudio,
+        hasVideo,
+        width: Number(videoStream?.width) || null,
+        height: Number(videoStream?.height) || null,
+    };
+}
+
+/**
+ * Inspect media file via ffprobe to verify it contains valid audio and get duration.
+ */
+export async function probeAudio(filePath) {
+    const info = await probeMedia(filePath);
+    if (!info.hasAudio) {
+        throw new Error("Uploaded file does not contain a valid audio stream.");
+    }
+    return { duration: info.duration };
 }
 
 /**
@@ -261,6 +294,80 @@ export async function generateSpectrogramPng(inputPath, outputPath, scale = "log
         "1",
         outputPath,
     ]);
+}
+
+/**
+ * Transcode input video to 1080p max H.264/AAC MP4 with faststart atom for range streaming.
+ */
+export async function transcodeToStreamMp4(inputPath, outputPath) {
+    await runCommand("ffmpeg", [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        inputPath,
+        "-vf",
+        "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        outputPath,
+    ]);
+}
+
+/**
+ * Extract a representative 16:9/original-aspect JPEG poster frame from a video.
+ */
+export async function extractVideoPoster(inputPath, outputPath, duration = 0) {
+    const seekSec = duration > 1.0 ? Math.min(2.0, duration * 0.2) : Math.max(0, duration * 0.2);
+    await runCommand("ffmpeg", [
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        seekSec.toFixed(2),
+        "-i",
+        inputPath,
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale='min(1280,iw)':-2",
+        "-q:v",
+        "3",
+        outputPath,
+    ]);
+    const stats = await fsp.stat(outputPath).catch(() => null);
+    if (!stats || stats.size === 0) {
+        await runCommand("ffmpeg", [
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            inputPath,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale='min(1280,iw)':-2",
+            "-q:v",
+            "3",
+            outputPath,
+        ]);
+    }
 }
 
 /**
@@ -388,13 +495,14 @@ export function getRejectedLufsReport(trackId) {
 }
 
 /**
- * Process a track's audio synchronously (awaitable) or enqueue in the background queue.
+ * Process a track's audio or video synchronously (awaitable) or enqueue in the background queue.
  */
 export async function processTrackAudioNow({
     trackId,
     localInputPath = null,
     originalExt = ".audio",
     gdriveUrl = null,
+    mediaType = "audio",
     maxBytes = 200 * 1024 * 1024,
     enforceLufsGate = true,
     storage,
@@ -413,11 +521,30 @@ export async function processTrackAudioNow({
         }
 
         if (!inputPath) {
-            throw new Error("No audio file or Google Drive link provided.");
+            throw new Error("No media file or Google Drive link provided.");
         }
 
-        const { duration } = await probeAudio(inputPath);
-        if (ext === ".audio") ext = ".wav";
+        const probe = await probeMedia(inputPath);
+        const duration = probe.duration;
+        const isVideo =
+            mediaType === "video" ||
+            (probe.hasVideo && (VIDEO_FILE_EXTS.has(ext) || ext === ".webm"));
+        const effectiveMediaType = isVideo ? "video" : "audio";
+
+        if (isVideo) {
+            if (!probe.hasVideo) {
+                throw new Error("Uploaded file does not contain a valid video stream.");
+            }
+            if (!probe.hasAudio) {
+                throw new Error("Video must include an audio track for sound design analysis.");
+            }
+            if (ext === ".audio") ext = ".mp4";
+        } else {
+            if (!probe.hasAudio) {
+                throw new Error("Uploaded file does not contain a valid audio stream.");
+            }
+            if (ext === ".audio") ext = ".wav";
+        }
 
         let loudness = { lufsIntegrated: null, lufsRange: null, truePeakDb: null };
         try {
@@ -429,8 +556,9 @@ export async function processTrackAudioNow({
         const trackBefore = db.getTrackById(trackId);
         if (!trackBefore) return null;
 
-        // Hard reject if below -18.0 LUFS
-        if (enforceLufsGate && loudness.lufsIntegrated !== null && loudness.lufsIntegrated < -18.0) {
+        // Hard LUFS gate applies strictly to audio submissions; videos warn-only so film/broadcast mixes (-23/-24 LUFS) pass
+        const shouldGateLufs = !isVideo && enforceLufsGate;
+        if (shouldGateLufs && loudness.lufsIntegrated !== null && loudness.lufsIntegrated < -18.0) {
             pruneRejectedLufsReports();
             rejectedLufsReports.set(trackId, {
                 lufs: loudness.lufsIntegrated,
@@ -446,21 +574,46 @@ export async function processTrackAudioNow({
             return null;
         }
 
-        const originalKey = `originals/${trackId}${ext}`;
-        await storage.putFile(originalKey, inputPath);
+        let originalKey = null;
+        let streamKey = null;
+        let analysisInputPath = null;
 
-        const streamPath = path.join(workDir, "stream.mp3");
-        await transcodeToStreamMp3(inputPath, streamPath);
+        if (isVideo) {
+            const streamPath = path.join(workDir, "stream.mp4");
+            await transcodeToStreamMp4(inputPath, streamPath);
+            streamKey = `stream/${trackId}.mp4`;
+            await storage.putFile(streamKey, streamPath, "video/mp4");
+            analysisInputPath = streamPath;
 
-        const streamKey = `stream/${trackId}.mp3`;
-        await storage.putFile(streamKey, streamPath, "audio/mpeg");
+            if (!trackBefore.cover_key) {
+                try {
+                    const posterPath = path.join(workDir, "poster.jpg");
+                    await extractVideoPoster(streamPath, posterPath, duration);
+                    const coverKey = `covers/${trackId}.jpg`;
+                    await storage.putFile(coverKey, posterPath, "image/jpeg");
+                    db.setTrackCover(trackId, coverKey);
+                } catch (posterErr) {
+                    console.warn(`[audioPipeline] Poster extraction skipped for video ${trackId}: ${posterErr.message}`);
+                }
+            }
+        } else {
+            originalKey = `originals/${trackId}${ext}`;
+            await storage.putFile(originalKey, inputPath);
 
-        const peaks = await computeWaveformPeaks(streamPath, 400);
+            const streamPath = path.join(workDir, "stream.mp3");
+            await transcodeToStreamMp3(inputPath, streamPath);
+
+            streamKey = `stream/${trackId}.mp3`;
+            await storage.putFile(streamKey, streamPath, "audio/mpeg");
+            analysisInputPath = streamPath;
+        }
+
+        const peaks = await computeWaveformPeaks(analysisInputPath, 400);
 
         for (const scale of ["log", "lin"]) {
             try {
                 const specPath = path.join(workDir, `spec-${scale}.png`);
-                await generateSpectrogramPng(inputPath, specPath, scale);
+                await generateSpectrogramPng(isVideo ? analysisInputPath : inputPath, specPath, scale);
                 await storage.putFile(`spectrograms/${trackId}-${scale}.png`, specPath, "image/png");
             } catch (specErr) {
                 console.warn(`[audioPipeline] Spectrogram (${scale}) skipped for track ${trackId}: ${specErr.message}`);
@@ -470,7 +623,7 @@ export async function processTrackAudioNow({
         const track = db.getTrackById(trackId);
         if (!track) return null; // Track was deleted while processing
 
-        const needsLufsConfirm = enforceLufsGate && loudness.lufsIntegrated !== null && loudness.lufsIntegrated < -14.0;
+        const needsLufsConfirm = shouldGateLufs && loudness.lufsIntegrated !== null && loudness.lufsIntegrated < -14.0;
 
         return db.markTrackProcessed(trackId, {
             originalKey,
@@ -482,10 +635,11 @@ export async function processTrackAudioNow({
             truePeakDb: loudness.truePeakDb,
             status: needsLufsConfirm ? "pending" : track.target_status || "pending",
             lufsConfirmed: needsLufsConfirm ? 0 : 1,
+            mediaType: effectiveMediaType,
         });
     } catch (err) {
         if (db.getTrackById(trackId)) {
-            db.markTrackFailed(trackId, err?.message || "Audio processing failed");
+            db.markTrackFailed(trackId, err?.message || "Media processing failed");
         }
         throw err;
     } finally {

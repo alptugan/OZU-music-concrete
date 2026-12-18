@@ -34,8 +34,10 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         if (status && !VALID_STATUSES.has(status)) {
             return res.status(400).json({ error: "Invalid status filter." });
         }
+        const rawMedia = req.query.mediaType ? String(req.query.mediaType).trim().toLowerCase() : "";
+        const mediaType = rawMedia === "video" || rawMedia === "audio" ? rawMedia : "";
 
-        const { rows, counts } = db.listAdminTracks(status);
+        const { rows, counts } = db.listAdminTracks(status, mediaType);
         res.json({
             counts,
             tracks: rows.map((r) => db.formatTrack(r, { includeAdminDetails: true })),
@@ -121,12 +123,14 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
         }
 
         const reset = db.resetTrackForRetry(trackId);
+        const isVideo = existing.media_type === "video";
         enqueueTrackProcessing({
             trackId: existing.id,
             localInputPath: null,
-            originalExt: ".audio",
+            originalExt: isVideo ? ".mp4" : ".audio",
             gdriveUrl: existing.source_gdrive_url,
-            maxBytes: config.maxUploadMb * 1024 * 1024,
+            mediaType: isVideo ? "video" : "audio",
+            maxBytes: (isVideo ? config.maxVideoImportMb : config.maxUploadMb) * 1024 * 1024,
             enforceLufsGate: false,
             storage,
             db,
@@ -411,6 +415,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
                 const user = db.ensureImportedUser({ email, name: artistName });
                 db.ensureTagsExist(item.tags);
 
+                const itemMediaType = item.mediaType === "video" ? "video" : "audio";
                 const track = db.createTrack({
                     userId: user.id,
                     artistName: user.name || artistName,
@@ -421,6 +426,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
                     originalFilename: item.filename,
                     sourceGdriveUrl: item.gdriveUrl,
                     targetStatus,
+                    mediaType: itemMediaType,
                     createdAt: item.createdAt,
                 });
 
@@ -428,9 +434,10 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
                 enqueueTrackProcessing({
                     trackId: track.id,
                     localInputPath: null,
-                    originalExt: path.extname(item.filename) || ".audio",
+                    originalExt: path.extname(item.filename) || (itemMediaType === "video" ? ".mp4" : ".audio"),
                     gdriveUrl: item.gdriveUrl,
-                    maxBytes: config.maxUploadMb * 1024 * 1024,
+                    mediaType: itemMediaType,
+                    maxBytes: (itemMediaType === "video" ? config.maxVideoImportMb : config.maxUploadMb) * 1024 * 1024,
                     enforceLufsGate: false,
                     storage,
                     db,

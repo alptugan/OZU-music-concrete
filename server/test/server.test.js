@@ -36,6 +36,39 @@ function createTestWav(filePath, volumeGain = "+8dB") {
     }
 }
 
+function createTestMp4(filePath, volumeGain = "-21dB") {
+    const res = spawnSync(
+        "ffmpeg",
+        [
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=320x180:rate=24",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1:sample_rate=48000",
+            "-af",
+            `volume=${volumeGain}`,
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            filePath,
+        ],
+        { encoding: "utf8" },
+    );
+    if (res.status !== 0) {
+        throw new Error(`ffmpeg failed to generate test MP4: ${res.stderr}`);
+    }
+}
+
 class CookieClient {
     constructor(baseUrl) {
         this.baseUrl = baseUrl;
@@ -1116,4 +1149,139 @@ test("bidirectional auto-matching between imported and OZU accounts and admin us
     const movedTrackRow = db.getTrackById(manualTrack.id);
     assert.equal(movedTrackRow.user_id, targetGoogle.id);
     assert.equal(movedTrackRow.artist_name, "Real Student");
+});
+
+test("video workflow: upload quiet MP4, transcode 1080p stream + poster, warn-only LUFS, stream 206, filter APIs", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-sonic-video-test-"));
+    const mp4Path = path.join(tmpDir, "sci-fi-sound-design.mp4");
+    createTestMp4(mp4Path, "-21dB");
+    const mp4Buffer = await fsp.readFile(mp4Path);
+
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret: "test-session-secret-0123456789abcdef",
+        devAuthBypass: true,
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["instructor@ozyegin.edu.tr"]),
+        frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const anon = new CookieClient(baseUrl);
+    const student = new CookieClient(baseUrl);
+    const admin = new CookieClient(baseUrl);
+
+    const stuLogin = await student.json("/api/auth/dev-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "video.student@ozu.edu.tr", name: "Video Designer", role: "student" }),
+    });
+    assert.equal(stuLogin.res.status, 200);
+
+    const admLogin = await admin.json("/api/auth/dev-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "instructor@ozyegin.edu.tr", name: "Alp Tuğan", role: "admin" }),
+    });
+    assert.equal(admLogin.res.status, 200);
+
+    const form = new FormData();
+    form.set("title", "Sci-Fi Airlock Foley");
+    form.set("year", "2026");
+    form.set("mediaType", "video");
+    form.set("tags", JSON.stringify(["Sci-Fi", "Foley"]));
+    form.set("description", "Picture lock foley mix.");
+    form.set("media", new File([mp4Buffer], "sci-fi-sound-design.mp4", { type: "video/mp4" }));
+
+    const uploadRes = await student.json("/api/tracks", {
+        method: "POST",
+        body: form,
+    });
+    assert.equal(uploadRes.res.status, 202);
+    const createdTrack = uploadRes.data.track;
+    assert.equal(createdTrack.mediaType, "video");
+
+    // Wait for FFmpeg transcode, poster extraction, LUFS, and spectrogram generation
+    const processed = await pollUntil(async () => {
+        const mine = await student.json("/api/tracks/mine");
+        const found = mine.data?.tracks?.find((tr) => tr.id === createdTrack.id);
+        if (found && found.status !== "processing") return found;
+        return null;
+    });
+
+    assert.equal(processed.status, "pending");
+    assert.equal(processed.mediaType, "video");
+    assert.ok(processed.lufs < -18, `Expected quiet video audio (< -18 LUFS), got ${processed.lufs}`);
+    assert.equal(processed.lufsConfirmed, true);
+    assert.ok(processed.coverUrl, "Expected extracted poster coverUrl");
+
+    // Unapproved video blocked from anon on GET /api/tracks/:id
+    const pendingAnon = await anon.json(`/api/tracks/${createdTrack.id}`);
+    assert.equal(pendingAnon.res.status, 403);
+
+    // Owner and admin can inspect pending video via GET /api/tracks/:id
+    const pendingOwner = await student.json(`/api/tracks/${createdTrack.id}`);
+    assert.equal(pendingOwner.res.status, 200);
+    assert.equal(pendingOwner.data.track.id, createdTrack.id);
+
+    // Admin filters queue by mediaType=video vs audio
+    const adminVideoQueue = await admin.json("/api/admin/tracks?status=pending&mediaType=video");
+    assert.equal(adminVideoQueue.res.status, 200);
+    const adminTrack = adminVideoQueue.data.tracks.find((tr) => tr.id === createdTrack.id);
+    assert.ok(adminTrack, "Expected video track in admin video queue");
+    assert.equal(adminTrack.hasOriginal, false);
+
+    const adminAudioQueue = await admin.json("/api/admin/tracks?status=pending&mediaType=audio");
+    assert.equal(adminAudioQueue.res.status, 200);
+    assert.equal(adminAudioQueue.data.tracks.some((tr) => tr.id === createdTrack.id), false);
+
+    // Approve and verify public APIs, Range MP4 streaming, poster image, and spectrogram PNG
+    const approveRes = await admin.json(`/api/admin/tracks/${createdTrack.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+    });
+    assert.equal(approveRes.res.status, 200);
+
+    const publicDetail = await anon.json(`/api/tracks/${createdTrack.id}`);
+    assert.equal(publicDetail.res.status, 200);
+    assert.equal(publicDetail.data.track.mediaType, "video");
+
+    const publicVideos = await anon.json("/api/tracks?mediaType=video");
+    assert.equal(publicVideos.res.status, 200);
+    assert.ok(publicVideos.data.tracks.some((tr) => tr.id === createdTrack.id));
+
+    const publicAudio = await anon.json("/api/tracks?mediaType=audio");
+    assert.equal(publicAudio.res.status, 200);
+    assert.equal(publicAudio.data.tracks.some((tr) => tr.id === createdTrack.id), false);
+
+    const streamRes = await anon.fetch(processed.streamUrl, {
+        headers: { Range: "bytes=0-1023" },
+    });
+    assert.equal(streamRes.status, 206);
+    assert.match(streamRes.headers.get("content-type") || "", /video\/mp4/);
+    const chunk = await streamRes.arrayBuffer();
+    assert.ok(chunk.byteLength > 0);
+
+    const posterRes = await anon.fetch(processed.coverUrl);
+    assert.equal(posterRes.status, 200);
+    assert.match(posterRes.headers.get("content-type") || "", /image\/jpeg/);
+
+    const specRes = await anon.fetch(`/api/tracks/${createdTrack.id}/spectrogram`);
+    assert.equal(specRes.status, 200);
+    assert.match(specRes.headers.get("content-type") || "", /image\/png/);
 });

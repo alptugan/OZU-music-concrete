@@ -84,6 +84,8 @@ export function loadConfig(overrides = {}) {
                     : process.env.S3_FORCE_PATH_STYLE !== "false",
         },
         maxUploadMb: Number(overrides.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 200),
+        maxDirectVideoUploadMb: Number(overrides.maxDirectVideoUploadMb ?? process.env.MAX_DIRECT_VIDEO_UPLOAD_MB ?? 95),
+        maxVideoImportMb: Number(overrides.maxVideoImportMb ?? process.env.MAX_VIDEO_IMPORT_MB ?? 500),
         maxCoverMb: Number(overrides.maxCoverMb ?? process.env.MAX_COVER_MB ?? 10),
         frontendDistDir: path.resolve(
             overrides.frontendDistDir ?? process.env.FRONTEND_DIST_DIR ?? path.resolve(serverRoot, "../frontend/dist"),

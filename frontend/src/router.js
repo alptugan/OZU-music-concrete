@@ -13,6 +13,7 @@ export function parseRouteHash(rawHash = "") {
     const baseState = {
         view: "featured",
         profileUserId: null,
+        videoId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     };
@@ -26,6 +27,18 @@ export function parseRouteHash(rawHash = "") {
 
     if (head === "feed") {
         return { ...baseState, view: "feed" };
+    }
+
+    if (head === "videos") {
+        return { ...baseState, view: "videos" };
+    }
+
+    if (head === "video" && parts[1]) {
+        const vid = Number(parts[1]);
+        if (Number.isInteger(vid) && vid > 0) {
+            return { ...baseState, view: "video", videoId: vid };
+        }
+        return { ...baseState, view: "videos" };
     }
 
     if (head === "profile" && parts[1]) {
@@ -69,6 +82,7 @@ export function parseRouteHash(rawHash = "") {
 export function buildRouteHash({
     view = "featured",
     profileUserId = null,
+    videoId = null,
     adminPanel = "queue",
     adminStatus = "pending",
 } = {}) {
@@ -82,6 +96,18 @@ export function buildRouteHash({
 
     if (view === "mine") {
         return "#mine";
+    }
+
+    if (view === "videos") {
+        return "#videos";
+    }
+
+    if (view === "video") {
+        const vid = Number(videoId);
+        if (Number.isInteger(vid) && vid > 0) {
+            return `#video/${vid}`;
+        }
+        return "#videos";
     }
 
     if (view === "feed") {

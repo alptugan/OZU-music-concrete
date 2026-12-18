@@ -2,6 +2,8 @@
 
 Reusable step-by-step setup guide for deploying **COD SONIC CHAMBER** (or any similar app using this stack) on a home server with a **dynamic IP**.
 
+For running and testing changes locally before pushing to `main`, see [LOCAL_TESTING.md](LOCAL_TESTING.md).
+
 ---
 
 ## 1. Google Cloud OAuth 2.0 Setup
@@ -73,6 +75,8 @@ Skip this section if you already connected your GitHub App to Coolify.
    S3_SECRET_ACCESS_KEY=<your RustFS secret key>
    S3_FORCE_PATH_STYLE=true
    MAX_UPLOAD_MB=95
+   MAX_DIRECT_VIDEO_UPLOAD_MB=95
+   MAX_VIDEO_IMPORT_MB=500
    MAX_COVER_MB=10
    ```
    > **Gotchas to avoid:**

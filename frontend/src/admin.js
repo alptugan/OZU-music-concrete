@@ -12,7 +12,7 @@ import {
     toggleSpectrogram,
 } from "./player.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
-import { escapeHtml, renderSongCard, updateSongCardMeta } from "./songRenderer.js";
+import { escapeHtml, renderSongCard, renderVideoCard, updateSongCardMeta } from "./songRenderer.js";
 import { attachTagAutocomplete } from "./tagAutocomplete.js";
 
 const STATUS_TABS = [
@@ -56,7 +56,7 @@ function getUserStatusLabel(user) {
     return "Google OZU";
 }
 
-export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountChanged, onViewUserProfile, onStateChange }) {
+export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountChanged, onViewUserProfile, onOpenVideo, onStateChange }) {
     const section = document.getElementById("admin-section");
     const sectionTitle = document.getElementById("admin-section-title");
     const sectionSubtitle = document.getElementById("admin-section-subtitle");
@@ -70,6 +70,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     const queuePanel = document.getElementById("admin-queue-panel");
     const tabsEl = document.getElementById("admin-status-tabs");
+    const mediaFilterEl = document.getElementById("admin-media-filter");
     const listEl = document.getElementById("admin-track-list");
     const emptyEl = document.getElementById("admin-empty");
 
@@ -127,6 +128,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
     let activePanel = "queue"; // "queue" | "users" | "tags"
     let activeStatus = "pending";
+    let activeMediaType = "all"; // "all" | "audio" | "video"
     let currentTracks = [];
     let allUsers = [];
     let allTags = [];
@@ -348,12 +350,12 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <span class="font-bold text-white">${escapeHtml(data.folderTitle)}</span>
-                            <span class="text-white/50 ml-2">(${data.items.length} audio file(s))</span>
+                            <span class="text-white/50 ml-2">(${data.items.length} media file(s))</span>
                         </div>
                         <div class="flex flex-wrap items-center gap-3 text-[11px]">
                             <span class="text-primary font-bold">${data.readyCount} Ready</span>
                             <span class="text-white/55">${data.alreadyImportedCount} Already Imported</span>
-                            <span class="text-white/55">${data.skippedCount} Hidden/Non-Audio Skipped</span>
+                            <span class="text-white/55">${data.skippedCount} Hidden/Unsupported Skipped</span>
                             ${bulkBtnHtml}
                         </div>
                     </div>
@@ -371,7 +373,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
             if (importRowsEl) {
                 if (data.items.length === 0) {
-                    importRowsEl.innerHTML = `<tr><td colspan="5" class="py-6 px-3 text-center text-white/50">No supported audio files found in this folder.</td></tr>`;
+                    importRowsEl.innerHTML = `<tr><td colspan="5" class="py-6 px-3 text-center text-white/50">No supported audio or video files found in this folder.</td></tr>`;
                 } else {
                     importRowsEl.innerHTML = data.items
                         .map((item) => {
@@ -398,7 +400,14 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                                     <td class="py-2 px-3 text-white font-medium">${studentCell}</td>
                                     <td class="py-2 px-3 text-white/85">
                                         ${titleCell}
-                                        <div class="text-[10px] text-white/40 mt-0.5 truncate max-w-[220px]" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
+                                        <div class="flex items-center gap-1.5 text-[10px] text-white/40 mt-0.5 min-w-0">
+                                            <span class="inline-block px-1.5 py-0.5 rounded ${
+                                                item.mediaType === "video"
+                                                    ? "bg-sky-500/20 text-sky-300"
+                                                    : "bg-white/10 text-white/60"
+                                            } text-[9px] font-bold uppercase tracking-wider flex-shrink-0">${item.mediaType === "video" ? "Video" : "Audio"}</span>
+                                            <span class="truncate max-w-[200px]" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</span>
+                                        </div>
                                     </td>
                                     <td class="py-2 px-3 font-mono text-white/70 whitespace-nowrap">${escapeHtml(item.dateDisplay || String(item.year || ""))}</td>
                                     <td class="py-2 px-3">${tagsHtml || '<span class="text-white/30">—</span>'}</td>
@@ -818,6 +827,19 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         });
     }
 
+    mediaFilterEl?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-admin-media]");
+        if (!btn) return;
+        activeMediaType = btn.dataset.adminMedia || "all";
+        mediaFilterEl.querySelectorAll(".admin-media-btn").forEach((el) => {
+            const isActive = el.dataset.adminMedia === activeMediaType;
+            el.className = `admin-media-btn px-3 py-1 rounded text-[11px] font-bold uppercase tracking-wider cursor-pointer ${
+                isActive ? "bg-primary text-black" : "text-white/70 hover:text-white"
+            }`;
+        });
+        loadQueue();
+    });
+
     async function loadQueue() {
         if (!section || !listEl) return;
         destroyAllPlayers();
@@ -825,7 +847,9 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         emptyEl?.classList.add("hidden");
 
         try {
-            const data = await apiGet(`/api/admin/tracks?status=${encodeURIComponent(activeStatus)}`);
+            const mediaParam =
+                activeMediaType !== "all" ? `&mediaType=${encodeURIComponent(activeMediaType)}` : "";
+            const data = await apiGet(`/api/admin/tracks?status=${encodeURIComponent(activeStatus)}${mediaParam}`);
             currentTracks = data.tracks || [];
             renderStatusTabs(data.counts);
             onPendingCountChanged?.(data.counts?.pending || 0);
@@ -874,7 +898,13 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                     ? `<a href="/api/admin/tracks/${track.id}/original" class="px-3 py-1.5 rounded bg-white/5 text-white/70 border border-white/10 hover:bg-white/10 text-xs font-bold uppercase tracking-wider">Download Original</a>`
                     : "";
 
+                const watchBtn =
+                    track.mediaType === "video" && canFeature
+                        ? `<button type="button" data-open-video="${track.id}" class="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 hover:bg-sky-500/30 text-xs font-bold uppercase tracking-wider cursor-pointer"><span class="material-symbols-outlined text-sm">movie</span><span>Watch</span></button>`
+                        : "";
+
                 const actionsHtml = `
+                    ${watchBtn}
                     ${approveBtn}
                     ${featureBtn}
                     ${rejectBtn}
@@ -889,16 +919,29 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                     <button type="button" data-admin-delete="${track.id}" class="px-3 py-1.5 rounded bg-red-500/15 text-red-300 border border-red-500/25 hover:bg-red-500/25 text-xs font-bold uppercase tracking-wider cursor-pointer">Delete</button>
                 `;
 
-                renderSongCard(track, listEl, {
-                    showStatus: true,
-                    showAdminMeta: true,
-                    actionsHtml,
-                    idPrefix: "",
-                });
+                if (track.mediaType === "video") {
+                    renderVideoCard(track, listEl, {
+                        showStatus: true,
+                        showAdminMeta: true,
+                        actionsHtml,
+                    });
+                } else {
+                    renderSongCard(track, listEl, {
+                        showStatus: true,
+                        showAdminMeta: true,
+                        actionsHtml,
+                        idPrefix: "",
+                    });
+                }
             });
 
             currentTracks.forEach((track) => {
-                if (track.streamUrl && track.status !== "processing" && track.status !== "failed") {
+                if (
+                    track.mediaType !== "video" &&
+                    track.streamUrl &&
+                    track.status !== "processing" &&
+                    track.status !== "failed"
+                ) {
                     initPlayer(track, `#admin-track-list #waveform-${track.id}`);
                 }
             });
@@ -1079,21 +1122,32 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                       }${t.lufs.toFixed(1)} LUFS</span>`
                     : `<span class="text-white/30">—</span>`;
 
-                const playCellBtn = canPlay
-                    ? `<button type="button" data-user-track-play="${t.id}" data-track-owner="${t.userId}" aria-label="Play ${escapeHtml(t.title)}"
-                           class="w-6 h-6 rounded-full bg-white/5 border border-white/10 text-white/80 hover:border-primary/50 inline-flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors">
-                           <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
-                       </button>`
-                    : `<span class="w-6 h-6 rounded-full bg-white/5 border border-white/5 text-white/25 inline-flex items-center justify-center flex-shrink-0">
+                const playCellBtn = !canPlay
+                    ? `<span class="w-6 h-6 rounded-full bg-white/5 border border-white/5 text-white/25 inline-flex items-center justify-center flex-shrink-0">
                            <span class="material-symbols-outlined text-sm">hourglass_empty</span>
-                       </span>`;
+                       </span>`
+                    : t.mediaType === "video"
+                      ? `<button type="button" data-user-video-open="${t.id}" aria-label="Watch ${escapeHtml(t.title)}" title="Watch video in cinema player"
+                             class="w-6 h-6 rounded-full bg-white/5 border border-white/10 text-sky-300 hover:border-primary/50 inline-flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors">
+                             <span class="material-symbols-outlined text-sm">movie</span>
+                         </button>`
+                      : `<button type="button" data-user-track-play="${t.id}" data-track-owner="${t.userId}" aria-label="Play ${escapeHtml(t.title)}"
+                             class="w-6 h-6 rounded-full bg-white/5 border border-white/10 text-white/80 hover:border-primary/50 inline-flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors">
+                             <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+                         </button>`;
 
                 const starHtml = t.featured
                     ? `<span class="material-symbols-outlined text-xs text-primary flex-shrink-0" style="font-variation-settings: 'FILL' 1;" title="Featured in Showcase">star</span>`
                     : "";
 
+                const rowAttr = !canPlay
+                    ? ""
+                    : t.mediaType === "video"
+                      ? `data-user-video-open="${t.id}"`
+                      : `data-user-track-row="${t.id}" data-track-owner="${t.userId}"`;
+
                 return `
-                    <tr ${canPlay ? `data-user-track-row="${t.id}" data-track-owner="${t.userId}"` : ""}
+                    <tr ${rowAttr}
                         class="border-t border-white/5 text-xs transition-colors ${
                             canPlay ? "hover:bg-white/[0.04] cursor-pointer" : "opacity-75"
                         }">
@@ -1364,6 +1418,13 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             return;
         }
 
+        const videoOpenTarget = e.target.closest("[data-user-video-open]");
+        if (videoOpenTarget) {
+            e.stopPropagation();
+            onOpenVideo?.(Number(videoOpenTarget.dataset.userVideoOpen));
+            return;
+        }
+
         const trackPlayTarget = e.target.closest("[data-user-track-play], [data-user-track-row]");
         if (trackPlayTarget) {
             e.stopPropagation();
@@ -1436,6 +1497,12 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     });
 
     listEl?.addEventListener("click", async (e) => {
+        const openVideoBtn = e.target.closest("[data-open-video]");
+        if (openVideoBtn) {
+            onOpenVideo?.(Number(openVideoBtn.dataset.openVideo));
+            return;
+        }
+
         const artistBtn = e.target.closest("[data-artist-user-id]");
         if (artistBtn) {
             onViewUserProfile?.(Number(artistBtn.dataset.artistUserId));

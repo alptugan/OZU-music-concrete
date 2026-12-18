@@ -81,7 +81,11 @@ export function createDb(dbPath) {
     if (!trackCols.has("featured_at")) {
         db.exec("ALTER TABLE tracks ADD COLUMN featured_at TEXT;");
     }
+    if (!trackCols.has("media_type")) {
+        db.exec("ALTER TABLE tracks ADD COLUMN media_type TEXT NOT NULL DEFAULT 'audio';");
+    }
     db.exec("CREATE INDEX IF NOT EXISTS idx_tracks_featured ON tracks(featured, status);");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tracks_media_type ON tracks(media_type, status);");
 
     // Seed tags table from defaults and any existing track tags
     const seedTagStmt = db.prepare("INSERT OR IGNORE INTO tags (name) VALUES (?)");
@@ -93,6 +97,12 @@ export function createDb(dbPath) {
         "Social",
         "Political",
         "Environmental",
+        "Cartoon",
+        "Sci-Fi",
+        "Documentary",
+        "Voice-Over",
+        "Foley",
+        "Animation",
     ];
     for (const tag of defaultTags) {
         seedTagStmt.run(tag);
@@ -209,9 +219,9 @@ export function createDb(dbPath) {
         insertTrack: db.prepare(`
             INSERT INTO tracks (
                 user_id, artist_name, title, description, year, tags_json,
-                original_filename, source_gdrive_url, lufs_integrated, status, target_status, created_at
+                original_filename, source_gdrive_url, lufs_integrated, status, target_status, media_type, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, COALESCE(?, datetime('now')))
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?, COALESCE(?, datetime('now')))
         `),
         getTrackById: db.prepare(`
             SELECT t.*, u.email AS uploader_email, u.avatar_key AS user_avatar_key, u.avatar_url AS user_avatar_url
@@ -289,6 +299,7 @@ export function createDb(dbPath) {
                 true_peak_db = ?,
                 status = ?,
                 lufs_confirmed = ?,
+                media_type = COALESCE(?, media_type),
                 error_message = '',
                 updated_at = datetime('now')
             WHERE id = ?
@@ -421,6 +432,7 @@ export function createDb(dbPath) {
             coverUrl: row.cover_key ? `/api/tracks/${row.id}/cover?v=${encodeURIComponent(row.updated_at || "")}` : null,
             streamUrl: row.stream_key ? `/api/tracks/${row.id}/stream` : null,
             status: row.status,
+            mediaType: row.media_type === "video" ? "video" : "audio",
             featured: Boolean(row.featured),
             featuredAt: row.featured_at || null,
             createdAt: row.created_at,
@@ -754,8 +766,10 @@ export function createDb(dbPath) {
             sourceGdriveUrl = null,
             lufsIntegrated = null,
             targetStatus = "pending",
+            mediaType = "audio",
             createdAt = null,
         }) {
+            const safeMediaType = mediaType === "video" ? "video" : "audio";
             const info = stmts.insertTrack.run(
                 userId,
                 artistName,
@@ -767,6 +781,7 @@ export function createDb(dbPath) {
                 sourceGdriveUrl,
                 lufsIntegrated,
                 targetStatus,
+                safeMediaType,
                 createdAt,
             );
             return stmts.getTrackById.get(Number(info.lastInsertRowid));
@@ -803,8 +818,10 @@ export function createDb(dbPath) {
                 truePeakDb = null,
                 status,
                 lufsConfirmed = 1,
+                mediaType = null,
             },
         ) {
+            const safeMediaType = mediaType === "video" ? "video" : mediaType === "audio" ? "audio" : null;
             stmts.updateTrackProcessed.run(
                 originalKey,
                 streamKey,
@@ -815,6 +832,7 @@ export function createDb(dbPath) {
                 truePeakDb,
                 status,
                 lufsConfirmed ? 1 : 0,
+                safeMediaType,
                 trackId,
             );
             return stmts.getTrackById.get(trackId);
@@ -873,11 +891,16 @@ export function createDb(dbPath) {
             stmts.deleteTrack.run(trackId);
         },
 
-        queryApprovedTracks({ userId = null, tags = [], years = [], q = "", featured = false, limit = null, offset = 0 } = {}) {
+        queryApprovedTracks({ userId = null, tags = [], years = [], q = "", featured = false, mediaType = "", limit = null, offset = 0 } = {}) {
             let baseRows = stmts.listApprovedTracks.all();
             if (userId !== null && userId !== undefined && userId !== "") {
                 const uid = Number(userId);
                 baseRows = baseRows.filter((r) => r.user_id === uid);
+            }
+
+            const normMedia = mediaType === "video" || mediaType === "audio" ? mediaType : "";
+            if (normMedia) {
+                baseRows = baseRows.filter((r) => (r.media_type === "video" ? "video" : "audio") === normMedia);
             }
 
             const totalApproved = baseRows.length;
@@ -991,25 +1014,37 @@ export function createDb(dbPath) {
             return stmts.listUserTracks.all(userId);
         },
 
-        listAdminTracks(status = "") {
-            const rows =
+        listAdminTracks(status = "", mediaType = "") {
+            const normMedia = mediaType === "video" || mediaType === "audio" ? mediaType : "";
+            const allVisible = stmts.listAdminTracksAll.all();
+            const scopedAll = normMedia
+                ? allVisible.filter((r) => (r.media_type === "video" ? "video" : "audio") === normMedia)
+                : allVisible;
+
+            const rawRows =
                 status === "featured"
                     ? stmts.listAdminFeaturedTracks.all()
                     : status
                       ? stmts.listAdminTracksByStatus.all(status)
-                      : stmts.listAdminTracksAll.all();
-            const countRows = stmts.countTracksByStatus.all();
+                      : allVisible;
+            const rows = normMedia
+                ? rawRows.filter((r) => (r.media_type === "video" ? "video" : "audio") === normMedia)
+                : rawRows;
+
             const counts = {
                 processing: 0,
                 pending: 0,
                 approved: 0,
-                featured: stmts.countFeaturedTracks.get()?.count ?? 0,
+                featured: 0,
                 rejected: 0,
                 failed: 0,
             };
-            for (const c of countRows) {
-                if (c.status in counts) {
-                    counts[c.status] = c.count;
+            for (const row of scopedAll) {
+                if (row.status in counts) {
+                    counts[row.status]++;
+                }
+                if (row.status === "approved" && row.featured) {
+                    counts.featured++;
                 }
             }
             return { rows, counts };

@@ -9,9 +9,12 @@ import {
     ensureTrackSpectrogram,
     extractGDriveFileId,
     getRejectedLufsReport,
+    VIDEO_FILE_EXTS,
 } from "../audioPipeline.js";
 
 const ALLOWED_AUDIO_EXTS = new Set([".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".webm"]);
+const ALLOWED_VIDEO_EXTS = new Set([...VIDEO_FILE_EXTS, ".webm"]);
+const ALLOWED_MEDIA_EXTS = new Set([...ALLOWED_AUDIO_EXTS, ...ALLOWED_VIDEO_EXTS]);
 const ALLOWED_IMAGE_MIME = new Map([
     ["image/jpeg", ".jpg"],
     ["image/jpg", ".jpg"],
@@ -64,15 +67,23 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
     const trackUpload = multer({
         dest: uploadTmpDir,
         limits: {
-            fileSize: config.maxUploadMb * 1024 * 1024,
+            fileSize: Math.max(config.maxUploadMb, config.maxDirectVideoUploadMb) * 1024 * 1024,
         },
         fileFilter: (_req, file, cb) => {
-            if (file.fieldname === "audio") {
+            if (file.fieldname === "audio" || file.fieldname === "media") {
                 const ext = path.extname(file.originalname || "").toLowerCase();
-                if (file.mimetype.startsWith("audio/") || file.mimetype === "video/webm" || ALLOWED_AUDIO_EXTS.has(ext)) {
+                if (
+                    file.mimetype.startsWith("audio/") ||
+                    file.mimetype.startsWith("video/") ||
+                    ALLOWED_MEDIA_EXTS.has(ext)
+                ) {
                     cb(null, true);
                 } else {
-                    cb(new Error("Unsupported audio format. Allowed: MP3, WAV, FLAC, OGG, M4A, AAC, AIFF, WebM."));
+                    cb(
+                        new Error(
+                            "Unsupported media format. Audio: MP3, WAV, FLAC, OGG, M4A, AAC, AIFF, WebM. Video: MP4, MOV, M4V, MKV, WebM.",
+                        ),
+                    );
                 }
             } else if (file.fieldname === "cover") {
                 if (ALLOWED_IMAGE_MIME.has(file.mimetype)) {
@@ -90,6 +101,8 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
         const userId = req.query.userId ? String(req.query.userId) : "";
         const q = req.query.q ? String(req.query.q) : "";
         const featured = req.query.featured === "1" || req.query.featured === "true";
+        const rawMedia = req.query.mediaType ? String(req.query.mediaType).trim().toLowerCase() : "";
+        const mediaType = rawMedia === "video" || rawMedia === "audio" ? rawMedia : "";
 
         const rawTags = [
             ...(req.query.tag ? String(req.query.tag).split(",") : []),
@@ -121,6 +134,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             years: rawYears,
             q,
             featured,
+            mediaType,
             limit,
             offset,
         });
@@ -137,6 +151,31 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
         const rows = db.listUserTracks(req.user.id);
         res.json({
             tracks: rows.map((r) => db.formatTrack(r, { includeOwnerDetails: true })),
+        });
+    });
+
+    router.get("/:id", (req, res) => {
+        const trackId = Number(req.params.id);
+        if (!Number.isInteger(trackId) || trackId <= 0) {
+            return res.status(400).json({ error: "Invalid track ID." });
+        }
+
+        const track = db.getTrackById(trackId);
+        if (!track) {
+            return res.status(404).json({ error: "Track not found." });
+        }
+
+        if (!canViewTrack(track, req.user)) {
+            return res.status(403).json({ error: "This item is not publicly available." });
+        }
+
+        const isAdmin = req.user?.role === "admin";
+        const isOwner = Boolean(req.user && track.user_id === req.user.id);
+        return res.json({
+            track: db.formatTrack(track, {
+                includeOwnerDetails: isOwner || isAdmin,
+                includeAdminDetails: isAdmin,
+            }),
         });
     });
 
@@ -203,17 +242,18 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
         requireAuth,
         trackUpload.fields([
             { name: "audio", maxCount: 1 },
+            { name: "media", maxCount: 1 },
             { name: "cover", maxCount: 1 },
         ]),
         async (req, res, next) => {
-            const audioFile = req.files?.audio?.[0] || null;
+            const mediaFile = req.files?.media?.[0] || req.files?.audio?.[0] || null;
             const coverFile = req.files?.cover?.[0] || null;
-            let keepAudioForPipeline = false;
+            let keepMediaForPipeline = false;
 
             try {
                 const title = String(req.body?.title || "").trim();
                 if (!title || title.length > 140) {
-                    return res.status(400).json({ error: "Track title is required (1–140 characters)." });
+                    return res.status(400).json({ error: "Title is required (1–140 characters)." });
                 }
 
                 const description = String(req.body?.description || "").trim().slice(0, 1000);
@@ -226,13 +266,28 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 const tags = parseTags(req.body?.tags);
                 const gdriveUrl = String(req.body?.gdriveUrl || "").trim();
 
-                if (!audioFile && !gdriveUrl) {
-                    return res.status(400).json({ error: "Please attach an audio file or provide a Google Drive link." });
+                if (!mediaFile && !gdriveUrl) {
+                    return res.status(400).json({ error: "Please attach a media file or provide a Google Drive link." });
                 }
 
-                if (!audioFile && gdriveUrl && !extractGDriveFileId(gdriveUrl)) {
+                if (!mediaFile && gdriveUrl && !extractGDriveFileId(gdriveUrl)) {
                     return res.status(400).json({
                         error: "Invalid Google Drive link. Paste a share link from drive.google.com.",
+                    });
+                }
+
+                const requestedType = String(req.body?.mediaType || "").trim().toLowerCase();
+                const fileExt = mediaFile ? path.extname(mediaFile.originalname || "").toLowerCase() : "";
+                const inferredVideo =
+                    Boolean(mediaFile) &&
+                    (VIDEO_FILE_EXTS.has(fileExt) ||
+                        (mediaFile.mimetype.startsWith("video/") && mediaFile.mimetype !== "video/webm"));
+                const mediaType =
+                    requestedType === "video" ? "video" : requestedType === "audio" ? "audio" : inferredVideo ? "video" : "audio";
+
+                if (mediaType === "video" && mediaFile && mediaFile.size > config.maxDirectVideoUploadMb * 1024 * 1024) {
+                    return res.status(413).json({
+                        error: `Direct video uploads are limited to ${config.maxDirectVideoUploadMb} MB. For larger videos (up to ${config.maxVideoImportMb} MB), share the file on Google Drive and paste the link instead.`,
                     });
                 }
 
@@ -246,7 +301,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     (req.body?.publishImmediately === "true" || req.body?.publishImmediately === true);
 
                 let clientLufs = null;
-                if (req.body?.clientLufs !== undefined && req.body?.clientLufs !== "") {
+                if (mediaType !== "video" && req.body?.clientLufs !== undefined && req.body?.clientLufs !== "") {
                     const parsedLufs = Number(req.body.clientLufs);
                     if (Number.isFinite(parsedLufs) && parsedLufs >= -70 && parsedLufs <= 0) {
                         clientLufs = Math.round(parsedLufs * 10) / 10;
@@ -260,10 +315,11 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     description,
                     year,
                     tags,
-                    originalFilename: audioFile ? audioFile.originalname : null,
-                    sourceGdriveUrl: audioFile ? null : gdriveUrl,
+                    originalFilename: mediaFile ? mediaFile.originalname : null,
+                    sourceGdriveUrl: mediaFile ? null : gdriveUrl,
                     lufsIntegrated: clientLufs,
                     targetStatus: publishImmediately ? "approved" : "pending",
+                    mediaType,
                 });
                 db.ensureTagsExist(tags);
 
@@ -274,13 +330,19 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     db.setTrackCover(track.id, coverKey);
                 }
 
-                keepAudioForPipeline = Boolean(audioFile);
+                keepMediaForPipeline = Boolean(mediaFile);
+                const maxPipelineBytes =
+                    mediaType === "video"
+                        ? config.maxVideoImportMb * 1024 * 1024
+                        : config.maxUploadMb * 1024 * 1024;
                 enqueueTrackProcessing({
                     trackId: track.id,
-                    localInputPath: audioFile ? audioFile.path : null,
-                    originalExt: audioFile ? path.extname(audioFile.originalname || "").toLowerCase() || ".audio" : ".audio",
-                    gdriveUrl: audioFile ? null : gdriveUrl,
-                    maxBytes: config.maxUploadMb * 1024 * 1024,
+                    localInputPath: mediaFile ? mediaFile.path : null,
+                    originalExt: mediaFile ? fileExt || (mediaType === "video" ? ".mp4" : ".audio") : ".audio",
+                    gdriveUrl: mediaFile ? null : gdriveUrl,
+                    mediaType,
+                    maxBytes: maxPipelineBytes,
+                    enforceLufsGate: mediaType !== "video",
                     storage,
                     db,
                 });
@@ -295,8 +357,8 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 if (coverFile?.path) {
                     await fsp.rm(coverFile.path, { force: true }).catch(() => {});
                 }
-                if (!keepAudioForPipeline && audioFile?.path) {
-                    await fsp.rm(audioFile.path, { force: true }).catch(() => {});
+                if (!keepMediaForPipeline && mediaFile?.path) {
+                    await fsp.rm(mediaFile.path, { force: true }).catch(() => {});
                 }
             }
         },
@@ -438,8 +500,9 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             }
 
             const obj = await storage.getStream(track.stream_key, req.headers.range);
+            const isVideoStream = track.media_type === "video" || track.stream_key.endsWith(".mp4");
             res.status(obj.statusCode);
-            res.setHeader("Content-Type", "audio/mpeg");
+            res.setHeader("Content-Type", isVideoStream ? "video/mp4" : "audio/mpeg");
             res.setHeader("Accept-Ranges", "bytes");
             res.setHeader("Content-Disposition", "inline");
             res.setHeader("X-Content-Type-Options", "nosniff");

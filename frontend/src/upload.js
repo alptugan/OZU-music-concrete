@@ -4,7 +4,7 @@ import { measureBlobLoudness } from "./loudness.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
 import { attachTagAutocomplete } from "./tagAutocomplete.js";
 
-const DEFAULT_TAGS = [
+const DEFAULT_AUDIO_TAGS = [
     "Music Concrete",
     "Soundscape",
     "Field Recording",
@@ -13,6 +13,9 @@ const DEFAULT_TAGS = [
     "Political",
     "Environmental",
 ];
+
+const VIDEO_FIRST_TAGS = ["Cartoon", "Sci-Fi", "Documentary", "Voice-Over", "Foley", "Animation"];
+const MAX_DIRECT_VIDEO_BYTES = 95 * 1024 * 1024;
 
 const DAVINCI_TUTORIAL_URL = "https://www.youtube.com/watch?v=HSWdMz3Iwpc";
 
@@ -33,6 +36,13 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const heading = document.getElementById("upload-dialog-title");
     const cancelBtn = document.getElementById("upload-cancel-btn");
     const submitBtn = document.getElementById("upload-submit-btn");
+
+    const mediaTabs = document.getElementById("upload-media-tabs");
+    const tabMediaAudioBtn = document.getElementById("tab-media-audio");
+    const tabMediaVideoBtn = document.getElementById("tab-media-video");
+    const mediaLabel = document.getElementById("track-media-label");
+    const mediaHint = document.getElementById("track-media-hint");
+    const gdriveHint = document.getElementById("track-gdrive-hint");
 
     const sourceTabs = document.getElementById("upload-source-tabs");
     const tabFileBtn = document.getElementById("tab-source-file");
@@ -64,12 +74,33 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const lufsGatePanel = document.getElementById("upload-lufs-gate");
 
     let mode = "create"; // "create" | "edit"
+    let mediaType = "audio"; // "audio" | "video"
     let editingTrackId = null;
     let editingTrackMeta = null;
     let sourceType = "file"; // "file" | "gdrive"
     let measuredClientLufs = null;
-    let availableTags = [...DEFAULT_TAGS];
+    let availableTags = [...DEFAULT_AUDIO_TAGS, ...VIDEO_FIRST_TAGS];
     let pendingConfirmTrackId = null;
+
+    function getOrderedSuggestedTags() {
+        const seen = new Set();
+        const combined = [...availableTags];
+        if (mediaType === "video") {
+            const videoLower = new Map(VIDEO_FIRST_TAGS.map((t, idx) => [t.toLowerCase(), idx]));
+            combined.sort((a, b) => {
+                const ia = videoLower.has(a.toLowerCase()) ? videoLower.get(a.toLowerCase()) : 999;
+                const ib = videoLower.has(b.toLowerCase()) ? videoLower.get(b.toLowerCase()) : 999;
+                if (ia !== ib) return ia - ib;
+                return a.localeCompare(b);
+            });
+        }
+        return combined.filter((t) => {
+            const key = String(t || "").trim().toLowerCase();
+            if (!key || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    }
 
     async function refreshAvailableTags() {
         try {
@@ -101,6 +132,17 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             lufsPreviewEl?.classList.add("hidden");
             return;
         }
+        if (mediaType === "video") {
+            lufsPreviewEl.classList.remove("hidden");
+            if (file.size > MAX_DIRECT_VIDEO_BYTES) {
+                lufsPreviewEl.textContent =
+                    "File is over 95 MB — please use the Google Drive Link tab (supports up to 500 MB).";
+            } else {
+                lufsPreviewEl.textContent =
+                    "Server will transcode to 1080p MP4, extract poster thumbnail, and measure loudness (LUFS).";
+            }
+            return;
+        }
         lufsPreviewEl.classList.remove("hidden");
         lufsPreviewEl.textContent = "Measuring loudness (LUFS)…";
         try {
@@ -117,6 +159,55 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             lufsPreviewEl.textContent = "Server will measure EBU R128 loudness after upload.";
         }
     });
+
+    function setMediaType(next, { updateDefaultTags = false } = {}) {
+        mediaType = next === "video" ? "video" : "audio";
+        const isVideo = mediaType === "video";
+        tabMediaAudioBtn?.classList.toggle("active", !isVideo);
+        tabMediaVideoBtn?.classList.toggle("active", isVideo);
+
+        if (mode === "create" && heading) {
+            heading.textContent = isVideo ? "Submit Sound-for-Picture Video" : "Submit Audio Track";
+        }
+        if (mode === "create" && submitBtn) {
+            submitBtn.textContent = isVideo ? "Submit Video" : "Submit Track";
+        }
+        if (tabFileBtn) {
+            tabFileBtn.textContent = isVideo ? "Upload Video File" : "Upload Audio File";
+        }
+        if (mediaLabel) {
+            mediaLabel.textContent = isVideo
+                ? "Video File (MP4, MOV, M4V, MKV, WebM — max 95 MB direct upload)"
+                : "Audio File (WAV, MP3, FLAC, OGG, M4A)";
+        }
+        if (audioInput) {
+            audioInput.value = "";
+            audioInput.accept = isVideo
+                ? "video/*,.mp4,.mov,.m4v,.mkv,.webm"
+                : "audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.aiff";
+        }
+        if (mediaHint) {
+            if (isVideo) {
+                mediaHint.textContent = "Files over 95 MB? Switch to Google Drive Link above (up to 500 MB). Poster image is optional (auto-extracted from video if omitted).";
+                mediaHint.classList.remove("hidden");
+            } else {
+                mediaHint.textContent = "";
+                mediaHint.classList.add("hidden");
+            }
+        }
+        if (gdriveHint) {
+            gdriveHint.textContent = isVideo
+                ? "Set sharing to \"Anyone with the link\" (videos up to 500 MB supported). Server transcodes to 1080p MP4 and extracts a poster."
+                : "Set sharing to \"Anyone with the link\" so the server can archive a copy into RustFS.";
+        }
+        lufsPreviewEl?.classList.add("hidden");
+        measuredClientLufs = null;
+
+        if (updateDefaultTags && tagsInput) {
+            tagsInput.value = isVideo ? "Foley, Sci-Fi" : "Music Concrete, Soundscape";
+        }
+        renderSuggestedTagButtons();
+    }
 
     function setSourceType(next) {
         sourceType = next;
@@ -137,7 +228,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                 .filter(Boolean),
         );
 
-        availableTags.forEach((tag) => {
+        getOrderedSuggestedTags().forEach((tag) => {
             const btn = document.createElement("button");
             btn.type = "button";
             const isActive = currentTags.has(tag.toLowerCase());
@@ -304,10 +395,12 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     }
 
     attachTagAutocomplete(tagsInput, {
-        getTags: () => availableTags,
+        getTags: () => getOrderedSuggestedTags(),
         onChange: renderSuggestedTagButtons,
     });
     tagsInput?.addEventListener("input", renderSuggestedTagButtons);
+    tabMediaAudioBtn?.addEventListener("click", () => setMediaType("audio", { updateDefaultTags: true }));
+    tabMediaVideoBtn?.addEventListener("click", () => setMediaType("video", { updateDefaultTags: true }));
     tabFileBtn?.addEventListener("click", () => setSourceType("file"));
     tabGdriveBtn?.addEventListener("click", () => setSourceType("gdrive"));
 
@@ -342,7 +435,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         if (progressText) progressText.textContent = "0%";
     }
 
-    function openCreate() {
+    function openCreate(defaultMediaType = "audio") {
         mode = "create";
         editingTrackId = null;
         editingTrackMeta = null;
@@ -352,12 +445,11 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         resetProgress();
         showFormView();
         lufsPreviewEl?.classList.add("hidden");
-        if (heading) heading.textContent = "Submit Track";
-        if (submitBtn) submitBtn.textContent = "Submit Track";
+        mediaTabs?.classList.remove("hidden");
         sourceTabs?.classList.remove("hidden");
         setSourceType("file");
+        setMediaType(defaultMediaType === "video" ? "video" : "audio", { updateDefaultTags: true });
         if (yearInput) yearInput.value = String(new Date().getFullYear());
-        if (tagsInput) tagsInput.value = "Music Concrete, Soundscape";
         refreshAvailableTags();
 
         const user = getUser?.();
@@ -376,6 +468,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
 
     function openEdit(track) {
         mode = "edit";
+        mediaType = track.mediaType === "video" ? "video" : "audio";
         editingTrackId = track.id;
         editingTrackMeta = track;
         measuredClientLufs = null;
@@ -384,8 +477,9 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         resetProgress();
         showFormView();
         lufsPreviewEl?.classList.add("hidden");
-        if (heading) heading.textContent = "Edit Track Metadata";
+        if (heading) heading.textContent = track.mediaType === "video" ? "Edit Video Metadata" : "Edit Track Metadata";
         if (submitBtn) submitBtn.textContent = "Save Changes";
+        mediaTabs?.classList.add("hidden");
         sourceTabs?.classList.add("hidden");
         filePanel?.classList.add("hidden");
         gdrivePanel?.classList.add("hidden");
@@ -465,19 +559,32 @@ export function initUploadModal({ getUser, onTrackSaved }) {
 
             // Create mode
             const formData = new FormData();
+            formData.append("mediaType", mediaType);
             formData.append("title", title);
             formData.append("year", yearInput.value.trim() || String(new Date().getFullYear()));
             formData.append("tags", tagsInput.value.trim());
             formData.append("description", descInput.value.trim());
 
             if (sourceType === "file") {
-                const audioFile = audioInput.files?.[0];
-                if (!audioFile) {
-                    showToast("Please choose an audio file to upload.", "error");
+                const mediaFile = audioInput.files?.[0];
+                if (!mediaFile) {
+                    showToast(
+                        mediaType === "video"
+                            ? "Please choose a video file to upload."
+                            : "Please choose an audio file to upload.",
+                        "error",
+                    );
                     return;
                 }
-                formData.append("audio", audioFile);
-                if (measuredClientLufs !== null) {
+                if (mediaType === "video" && mediaFile.size > MAX_DIRECT_VIDEO_BYTES) {
+                    showToast(
+                        "Direct video uploads must be under 95 MB. Please share via Google Drive Link (up to 500 MB).",
+                        "error",
+                    );
+                    return;
+                }
+                formData.append("audio", mediaFile);
+                if (mediaType !== "video" && measuredClientLufs !== null) {
                     formData.append("clientLufs", String(measuredClientLufs));
                 }
             } else {
@@ -499,16 +606,31 @@ export function initUploadModal({ getUser, onTrackSaved }) {
 
             progressWrap?.classList.remove("hidden");
             if (progressBar) progressBar.style.width = sourceType === "file" ? "0%" : "100%";
-            if (progressText) progressText.textContent = sourceType === "file" ? "Uploading 0%" : "Importing & measuring LUFS…";
+            if (progressText) {
+                progressText.textContent =
+                    sourceType === "file"
+                        ? "Uploading 0%"
+                        : mediaType === "video"
+                          ? "Importing & transcoding 1080p MP4…"
+                          : "Importing & measuring LUFS…";
+            }
 
             const createdRes = await apiUploadWithProgress("/api/tracks", formData, (pct) => {
                 if (progressBar) progressBar.style.width = `${pct}%`;
                 if (progressText) {
-                    progressText.textContent = pct < 100 ? `Uploading ${pct}%` : "Processing audio & measuring LUFS…";
+                    progressText.textContent =
+                        pct < 100
+                            ? `Uploading ${pct}%`
+                            : mediaType === "video"
+                              ? "Transcoding 1080p MP4, extracting poster & LUFS…"
+                              : "Processing audio & measuring LUFS…";
                 }
             });
 
-            if (progressText) progressText.textContent = "Measuring loudness (EBU R128)…";
+            if (progressText) {
+                progressText.textContent =
+                    mediaType === "video" ? "Finalizing video & acoustic analysis…" : "Measuring loudness (EBU R128)…";
+            }
             const finalStatus = await pollProcessingStatus(createdRes.track.id);
 
             if (finalStatus.status === "rejected_too_quiet") {
@@ -523,12 +645,17 @@ export function initUploadModal({ getUser, onTrackSaved }) {
 
             dialog.close();
             const isApproved = finalStatus.track?.status === "approved";
-            const lufsSuffix =
-                typeof finalStatus.track?.lufs === "number" ? ` (${finalStatus.track.lufs.toFixed(1)} LUFS)` : "";
+            const itemLabel = mediaType === "video" ? "Video" : "Track";
+            const measured = finalStatus.track?.lufs;
+            const lufsSuffix = typeof measured === "number" ? ` (${measured.toFixed(1)} LUFS)` : "";
+            const warnSuffix =
+                mediaType === "video" && typeof measured === "number" && (measured < -16.0 || measured > -13.5)
+                    ? " — normalized to -14.0 LUFS on playback"
+                    : "";
             showToast(
                 isApproved
-                    ? `Track published${lufsSuffix}.`
-                    : `Uploaded${lufsSuffix}! It will go live after instructor approval.`,
+                    ? `${itemLabel} published${lufsSuffix}${warnSuffix}.`
+                    : `${itemLabel} uploaded${lufsSuffix}${warnSuffix}! It will go live after instructor approval.`,
                 "success",
             );
             onTrackSaved?.(finalStatus.track);

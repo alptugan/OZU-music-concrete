@@ -26,6 +26,8 @@
                 class="nav-link font-medium tracking-tight text-primary border-b-2 border-primary pb-1 cursor-pointer">Featured</button>
             <button id="nav-feed" type="button" data-nav="feed"
                 class="nav-link font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer">Feed</button>
+            <button id="nav-videos" type="button" data-nav="videos"
+                class="nav-link font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer">Videos</button>
             <button id="nav-my-tracks" type="button" data-nav="mine"
                 class="nav-link hidden font-medium tracking-tight text-white/60 hover:text-white transition-colors cursor-pointer">My Tracks</button>
             <button id="nav-admin" type="button" data-nav="admin"
@@ -50,6 +52,7 @@
     <div class="md:hidden fixed top-[65px] w-full z-40 bg-background/90 backdrop-blur-lg border-b border-white/5 px-4 py-2 flex items-center gap-4 text-xs font-bold uppercase tracking-wider overflow-x-auto">
         <button type="button" data-nav="featured" class="mobile-nav-link text-primary cursor-pointer">Featured</button>
         <button type="button" data-nav="feed" class="mobile-nav-link text-white/60 cursor-pointer">Feed</button>
+        <button type="button" data-nav="videos" class="mobile-nav-link text-white/60 cursor-pointer">Videos</button>
         <button id="mobile-my-tracks" type="button" data-nav="mine" class="mobile-nav-link hidden text-white/60 cursor-pointer">My Tracks</button>
         <button id="mobile-admin" type="button" data-nav="admin" class="mobile-nav-link hidden text-white/60 cursor-pointer">Admin</button>
         <a href="/about.html" class="text-white/60">About</a>
@@ -75,9 +78,21 @@
             </header>
 
             <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_272px] xl:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
-                <!-- Left Column: Featured Track List -->
+                <!-- Left Column: Featured Videos & Audio Track List -->
                 <div class="min-w-0 order-2 lg:order-1">
-                    <div id="featured-track-list" class="flex flex-col gap-3.5"></div>
+                    <div id="featured-videos-wrap" class="hidden mb-8">
+                        <div class="flex items-center justify-between mb-3">
+                            <h2 class="font-headline text-xs font-bold uppercase tracking-widest text-primary">Featured Videos</h2>
+                        </div>
+                        <div id="featured-video-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+                    </div>
+
+                    <div id="featured-audio-wrap">
+                        <div id="featured-audio-heading" class="hidden flex items-center justify-between mb-3">
+                            <h2 class="font-headline text-xs font-bold uppercase tracking-widest text-primary">Featured Audio</h2>
+                        </div>
+                        <div id="featured-track-list" class="flex flex-col gap-3.5"></div>
+                    </div>
 
                     <div id="featured-loading" class="text-center py-20">
                         <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
@@ -189,8 +204,12 @@
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_272px] xl:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
-                <!-- Left Column: Song List -->
+                <!-- Left Column: Student Videos & Audio Song List -->
                 <div class="min-w-0 order-2 lg:order-1">
+                    <div id="profile-videos-wrap" class="hidden mb-8">
+                        <h2 class="font-headline text-xs font-bold uppercase tracking-widest text-primary mb-3">Sound-for-Picture Videos</h2>
+                        <div id="profile-video-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+                    </div>
                     <div id="song-list" class="flex flex-col gap-3.5"></div>
 
                     <div id="song-list-loading" class="text-center py-20">
@@ -269,6 +288,134 @@
             </div>
         </section>
 
+        <!-- VIDEOS SHOWCASE VIEW -->
+        <section id="videos-section" class="hidden">
+            <header class="mb-10 md:mb-12 flex flex-col md:flex-row md:items-end justify-between gap-6">
+                <div>
+                    <span class="font-label text-primary font-bold tracking-widest uppercase text-xs mb-3 block">Sound for Moving Image</span>
+                    <h1 class="font-headline text-[clamp(2rem,4vw+1rem,3.75rem)] font-black tracking-tighter mb-4 text-white uppercase text-balance leading-[1.02]">
+                        Videos</h1>
+                    <p class="text-on-surface-variant max-w-2xl text-base sm:text-lg leading-relaxed">Foley, dialogue replacement, cartoon, sci-fi, and documentary sound design projects synced to picture.</p>
+                    <p id="videos-archive-summary" class="hidden mt-3 text-xs sm:text-sm text-white/60 leading-relaxed max-w-3xl"></p>
+                </div>
+            </header>
+
+            <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_272px] xl:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
+                <!-- Left Column: 2-Column 16:9 Poster Grid -->
+                <div class="min-w-0 order-2 lg:order-1">
+                    <div id="video-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+                    <div id="video-list-loading" class="text-center py-20">
+                        <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
+                        <p class="text-on-surface-variant mt-4">Loading videos...</p>
+                    </div>
+
+                    <div id="video-list-empty" class="hidden text-center py-20 bg-surface-container-low rounded-xl border border-white/5 px-6">
+                        <span class="material-symbols-outlined text-4xl text-on-surface-variant">movie</span>
+                        <p class="text-on-surface-variant mt-4">No sound-for-picture videos in the archive yet.</p>
+                    </div>
+
+                    <div id="video-list-no-results" class="hidden text-center py-20 bg-surface-container-low rounded-xl border border-white/5 px-6">
+                        <span class="material-symbols-outlined text-4xl text-on-surface-variant">search_off</span>
+                        <p class="text-on-surface-variant mt-4">No videos match your search or filter selection.</p>
+                    </div>
+
+                    <div id="videos-load-more-wrap" class="hidden mt-8 flex flex-col items-center gap-3">
+                        <p id="videos-load-status" class="text-xs font-mono text-white/50 tabular-nums"></p>
+                        <button id="videos-load-more-btn" type="button"
+                            class="px-5 py-2.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white cursor-pointer">
+                            Load More Videos
+                        </button>
+                        <div id="videos-scroll-sentinel" class="h-4 w-full" aria-hidden="true"></div>
+                    </div>
+                </div>
+
+                <!-- Right Column: Videos Filters & Stats -->
+                <aside class="min-w-0 order-1 lg:order-2 lg:sticky lg:top-24 flex flex-col gap-5 lg:gap-6">
+                    <section class="bg-surface-container p-5 sm:p-6 rounded-xl border border-white/5 shadow-xl">
+                        <h2
+                            class="font-headline text-sm font-bold uppercase tracking-widest text-primary mb-4 flex items-center gap-2">
+                            <span class="material-symbols-outlined text-lg">search</span>
+                            Search Videos
+                        </h2>
+                        <div class="relative">
+                            <input id="videos-search"
+                                class="w-full bg-surface-container-highest border-none rounded-md px-4 py-3 text-sm focus:ring-2 focus:ring-primary transition-all placeholder:text-white/20 text-white outline-none"
+                                placeholder="Search by title, artist, or tag..." type="text" />
+                        </div>
+                    </section>
+
+                    <section id="videos-year-filter-section" class="hidden bg-surface-container p-5 sm:p-6 rounded-xl border border-white/5">
+                        <div class="flex items-center justify-between gap-2 mb-4">
+                            <h2 class="font-headline text-xs font-bold uppercase tracking-widest text-white/40">Year</h2>
+                            <button id="videos-clear-year-btn" type="button"
+                                class="hidden text-[10px] font-bold uppercase tracking-wider text-primary hover:underline cursor-pointer">
+                                Clear
+                            </button>
+                        </div>
+                        <div id="videos-year-filters" class="flex flex-wrap gap-2"></div>
+                    </section>
+
+                    <section class="bg-surface-container p-5 sm:p-6 rounded-xl border border-white/5">
+                        <h2 class="font-headline text-xs font-bold uppercase tracking-widest text-white/40 mb-4">Tags</h2>
+                        <div id="videos-tag-filters" class="flex flex-wrap gap-2"></div>
+                    </section>
+
+                    <section class="p-5 sm:p-6 border border-white/5 rounded-xl bg-gradient-to-br from-primary/5 to-transparent">
+                        <div class="flex justify-between items-center mb-4">
+                            <span class="text-xs text-white/40 uppercase font-bold">Video Stats</span>
+                            <span class="material-symbols-outlined text-primary text-lg">movie</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <div id="videos-stat-tracks" class="text-2xl font-black text-white tabular-nums">0</div>
+                                <div class="text-[10px] text-white/40 uppercase font-bold">Videos</div>
+                            </div>
+                            <div>
+                                <div id="videos-stat-tags" class="text-2xl font-black text-white tabular-nums">0</div>
+                                <div class="text-[10px] text-white/40 uppercase font-bold">Tags</div>
+                            </div>
+                        </div>
+                    </section>
+                </aside>
+            </div>
+        </section>
+
+        <!-- STUDIO CINEMA PLAYER VIEW (#video/<id>) -->
+        <section id="video-detail-section" class="hidden max-w-5xl mx-auto">
+            <div class="flex items-center justify-between gap-4 mb-5">
+                <button id="video-detail-back-btn" type="button" data-nav="videos"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white/80 cursor-pointer">
+                    <span class="material-symbols-outlined text-base">arrow_back</span>
+                    <span>Back to Videos</span>
+                </button>
+                <div class="flex items-center gap-2">
+                    <button id="video-detail-share-btn" type="button"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-white/80 cursor-pointer">
+                        <span class="material-symbols-outlined text-base text-primary">link</span>
+                        <span>Copy Link</span>
+                    </button>
+                    <button id="video-detail-edit-btn" type="button"
+                        class="admin-inline-btn hidden gap-1.5 px-3 py-1.5 rounded-md bg-white/5 hover:bg-primary/15 border border-primary/30 text-xs font-bold uppercase tracking-wider text-primary cursor-pointer">
+                        <span class="material-symbols-outlined text-base">edit</span>
+                        <span>Edit</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="video-detail-loading" class="text-center py-20">
+                <span class="material-symbols-outlined text-4xl text-primary animate-spin">progress_activity</span>
+                <p class="text-on-surface-variant mt-4">Loading studio video player...</p>
+            </div>
+
+            <div id="video-detail-error" class="hidden text-center py-20 bg-surface-container-low rounded-xl border border-white/5 px-6">
+                <span class="material-symbols-outlined text-4xl text-red-400">error</span>
+                <p id="video-detail-error-msg" class="text-on-surface-variant mt-4">Video could not be loaded.</p>
+            </div>
+
+            <div id="video-detail-stage"></div>
+        </section>
+
         <!-- MY TRACKS VIEW -->
         <section id="my-tracks-section" class="hidden max-w-5xl">
             <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
@@ -328,7 +475,17 @@
             </div>
 
             <div id="admin-queue-panel">
-                <div id="admin-status-tabs" class="flex flex-wrap gap-2 mb-6"></div>
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+                    <div id="admin-status-tabs" class="flex flex-wrap gap-2"></div>
+                    <div id="admin-media-filter" class="inline-flex p-1 rounded-lg bg-surface-container border border-white/10 self-start">
+                        <button type="button" data-admin-media="all"
+                            class="admin-media-btn px-3 py-1 rounded text-[11px] font-bold uppercase tracking-wider bg-primary text-black cursor-pointer">All</button>
+                        <button type="button" data-admin-media="audio"
+                            class="admin-media-btn px-3 py-1 rounded text-[11px] font-bold uppercase tracking-wider text-white/70 hover:text-white cursor-pointer">Audio</button>
+                        <button type="button" data-admin-media="video"
+                            class="admin-media-btn px-3 py-1 rounded text-[11px] font-bold uppercase tracking-wider text-white/70 hover:text-white cursor-pointer">Video</button>
+                    </div>
+                </div>
                 <div id="admin-track-list" class="flex flex-col gap-6"></div>
                 <div id="admin-empty" class="hidden text-center py-16 bg-surface-container-low rounded-lg border border-white/5">
                     <span class="material-symbols-outlined text-4xl text-on-surface-variant">check_circle</span>
@@ -433,15 +590,27 @@
             </div>
 
             <div id="upload-form-fields" class="flex flex-col gap-4">
+                <div id="upload-media-tabs" class="grid grid-cols-2 gap-2 p-1 bg-surface-container-highest rounded-lg">
+                    <button id="tab-media-audio" type="button" class="source-tab active py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-1.5">
+                        <span class="material-symbols-outlined text-base">graphic_eq</span>
+                        <span>Audio Track</span>
+                    </button>
+                    <button id="tab-media-video" type="button" class="source-tab py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-1.5">
+                        <span class="material-symbols-outlined text-base">movie</span>
+                        <span>Video Sound Design</span>
+                    </button>
+                </div>
+
                 <div id="upload-source-tabs" class="grid grid-cols-2 gap-2 p-1 bg-surface-container-highest rounded-lg">
                     <button id="tab-source-file" type="button" class="source-tab active py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Upload Audio File</button>
                     <button id="tab-source-gdrive" type="button" class="source-tab py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer">Google Drive Link</button>
                 </div>
 
                 <div id="source-file-panel">
-                    <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-audio-input">Audio File (WAV, MP3, FLAC, OGG, M4A)</label>
+                    <label id="track-media-label" class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-audio-input">Audio File (WAV, MP3, FLAC, OGG, M4A)</label>
                     <input id="track-audio-input" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.aiff"
                         class="w-full text-sm text-white/80 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-bold file:uppercase file:bg-primary file:text-black hover:file:brightness-110 cursor-pointer" />
+                    <p id="track-media-hint" class="hidden text-[11px] text-white/50 mt-1.5"></p>
                     <div id="upload-lufs-preview" class="hidden mt-2 px-3 py-1.5 rounded bg-white/5 border border-white/10 text-xs font-mono text-primary"></div>
                 </div>
 
@@ -449,7 +618,7 @@
                     <label class="block text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5" for="track-gdrive-input">Google Drive Share URL</label>
                     <input id="track-gdrive-input" type="url" placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
                         class="archive-input w-full rounded-md px-3.5 py-2.5 text-sm" />
-                    <p class="text-[11px] text-white/45 mt-1">Set sharing to "Anyone with the link" so the server can archive a copy into RustFS.</p>
+                    <p id="track-gdrive-hint" class="text-[11px] text-white/45 mt-1">Set sharing to "Anyone with the link" so the server can archive a copy into RustFS.</p>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -670,7 +839,7 @@
             <div class="flex items-center justify-between border-b border-white/10 pb-3">
                 <div>
                     <h2 class="font-headline text-lg font-bold uppercase">Import Google Drive Folder</h2>
-                    <p class="text-xs text-white/55 mt-0.5">Scan student submission folders, skip hidden macOS files, and preserve file dates.</p>
+                    <p class="text-xs text-white/55 mt-0.5">Scan student audio or video folders, skip hidden macOS files, and preserve file dates.</p>
                 </div>
                 <button id="admin-import-cancel-btn" type="button" class="text-white/50 hover:text-white cursor-pointer">
                     <span class="material-symbols-outlined">close</span>
