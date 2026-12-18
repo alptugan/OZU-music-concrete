@@ -11,6 +11,57 @@ import {
     getRejectedLufsReport,
     VIDEO_FILE_EXTS,
 } from "../audioPipeline.js";
+import { slugifyArtist } from "../gdriveFolder.js";
+
+function resolveAdminTrackAuthor(db, req, fallback) {
+    if (req.user?.role !== "admin") {
+        return fallback;
+    }
+
+    const rawArtist = String(req.body?.artist || "").trim().slice(0, 80);
+    const rawUserId = req.body?.artistUserId;
+
+    if (rawUserId !== undefined && rawUserId !== null && String(rawUserId).trim() !== "") {
+        const parsedId = Number(rawUserId);
+        if (!Number.isInteger(parsedId) || parsedId <= 0) {
+            const err = new Error("Invalid selected student.");
+            err.statusCode = 400;
+            throw err;
+        }
+        const target = db.getUserById(parsedId);
+        if (!target) {
+            const err = new Error("Selected student was not found.");
+            err.statusCode = 400;
+            throw err;
+        }
+        if (!rawArtist || rawArtist.toLowerCase() === String(target.name || "").trim().toLowerCase()) {
+            return { userId: target.id, artistName: target.name };
+        }
+    }
+
+    if (!rawArtist) {
+        return fallback;
+    }
+
+    if (rawArtist.toLowerCase() === String(fallback.artistName || "").trim().toLowerCase()) {
+        return fallback;
+    }
+
+    const lowerName = rawArtist.toLowerCase();
+    const exactMatches = db
+        .listUsersWithStats()
+        .filter((u) => String(u.name || "").trim().toLowerCase() === lowerName);
+    if (exactMatches.length === 1) {
+        return { userId: exactMatches[0].id, artistName: exactMatches[0].name };
+    }
+
+    const slug = slugifyArtist(rawArtist);
+    const resolved = db.ensureImportedUser({
+        email: `${slug}@imported.ozu.local`,
+        name: rawArtist,
+    });
+    return { userId: resolved.id, artistName: resolved.name };
+}
 
 const ALLOWED_AUDIO_EXTS = new Set([".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif", ".webm"]);
 const ALLOWED_VIDEO_EXTS = new Set([...VIDEO_FILE_EXTS, ".webm"]);
@@ -308,9 +359,22 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     }
                 }
 
+                let author;
+                try {
+                    author = resolveAdminTrackAuthor(db, req, {
+                        userId: req.user.id,
+                        artistName: req.user.name,
+                    });
+                } catch (err) {
+                    if (err?.statusCode === 400) {
+                        return res.status(400).json({ error: err.message });
+                    }
+                    throw err;
+                }
+
                 const track = db.createTrack({
-                    userId: req.user.id,
-                    artistName: req.user.name,
+                    userId: author.userId,
+                    artistName: author.artistName,
                     title,
                     description,
                     year,
@@ -396,8 +460,18 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             }
 
             const tags = req.body?.tags !== undefined ? parseTags(req.body.tags) : JSON.parse(existing.tags_json || "[]");
-            const artistName =
-                isAdmin && req.body?.artist ? String(req.body.artist).trim().slice(0, 80) || existing.artist_name : existing.artist_name;
+            let author;
+            try {
+                author = resolveAdminTrackAuthor(db, req, {
+                    userId: existing.user_id,
+                    artistName: existing.artist_name,
+                });
+            } catch (err) {
+                if (err?.statusCode === 400) {
+                    return res.status(400).json({ error: err.message });
+                }
+                throw err;
+            }
 
             if (coverFile) {
                 if (coverFile.size > config.maxCoverMb * 1024 * 1024) {
@@ -412,7 +486,14 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 db.setTrackCover(trackId, coverKey);
             }
 
-            db.updateTrackMeta(trackId, { title, description, year, tags, artistName });
+            db.updateTrackMeta(trackId, {
+                title,
+                description,
+                year,
+                tags,
+                artistName: author.artistName,
+                userId: author.userId,
+            });
             db.ensureTagsExist(tags);
 
             if (isAdmin && req.body?.featured !== undefined) {

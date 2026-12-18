@@ -54,6 +54,9 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const lufsPreviewEl = document.getElementById("upload-lufs-preview");
     const gdriveInput = document.getElementById("track-gdrive-input");
     const titleInput = document.getElementById("track-title-input");
+    const artistWrap = document.getElementById("admin-artist-wrap");
+    const artistInput = document.getElementById("track-artist-input");
+    const artistHintEl = document.getElementById("track-artist-hint");
     const pseudoTitleBtn = document.getElementById("track-pseudo-title-btn");
     const yearInput = document.getElementById("track-year-input");
     const tagsInput = document.getElementById("track-tags-input");
@@ -80,6 +83,8 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     let sourceType = "file"; // "file" | "gdrive"
     let measuredClientLufs = null;
     let availableTags = [...DEFAULT_AUDIO_TAGS, ...VIDEO_FIRST_TAGS];
+    let adminUsers = [];
+    let selectedArtistUserId = null;
     let pendingConfirmTrackId = null;
 
     function getOrderedSuggestedTags() {
@@ -112,6 +117,203 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             // keep defaults
         }
         renderSuggestedTagButtons();
+    }
+
+    function updateArtistHint() {
+        if (!artistHintEl) return;
+        const val = String(artistInput?.value || "").trim();
+        if (!val) {
+            if (mode === "edit" && editingTrackMeta?.artist) {
+                artistHintEl.textContent = `Leave blank to keep "${editingTrackMeta.artist}".`;
+            } else {
+                const adminName = getUser?.()?.name || "your account";
+                artistHintEl.textContent = `Leave blank to publish under your own name (${adminName}).`;
+            }
+            return;
+        }
+
+        const matchedUser =
+            (selectedArtistUserId ? adminUsers.find((u) => u.id === selectedArtistUserId) : null) ||
+            adminUsers.find((u) => String(u.name || "").trim().toLowerCase() === val.toLowerCase()) ||
+            null;
+
+        if (matchedUser) {
+            const emailLabel = matchedUser.email ? ` (${matchedUser.email})` : "";
+            artistHintEl.textContent = `Assigned to existing user: ${matchedUser.name}${emailLabel}`;
+        } else {
+            artistHintEl.textContent = `Creates a student profile for "${val}" (auto-links when they sign in with OZU Google).`;
+        }
+    }
+
+    async function refreshAdminUsers() {
+        if (getUser?.()?.role !== "admin") return;
+        try {
+            const data = await apiGet("/api/admin/users");
+            if (Array.isArray(data.users)) {
+                adminUsers = data.users;
+            }
+        } catch {
+            // keep existing cached users
+        }
+        updateArtistHint();
+    }
+
+    function initArtistAutocomplete() {
+        if (!artistInput || !artistInput.parentElement) return;
+        artistInput.setAttribute("role", "combobox");
+        artistInput.setAttribute("aria-autocomplete", "list");
+        artistInput.setAttribute("aria-expanded", "false");
+
+        const dropdown = document.createElement("div");
+        dropdown.className =
+            "artist-autocomplete-dropdown hidden absolute left-0 right-0 top-full mt-1 z-50 max-h-52 overflow-y-auto rounded-lg bg-surface-container-highest border border-white/15 shadow-2xl py-1";
+        dropdown.setAttribute("role", "listbox");
+        artistInput.parentElement.appendChild(dropdown);
+
+        let isOpen = false;
+        let currentMatches = [];
+        let activeIndex = -1;
+
+        function close() {
+            isOpen = false;
+            activeIndex = -1;
+            currentMatches = [];
+            dropdown.innerHTML = "";
+            dropdown.classList.add("hidden");
+            artistInput.setAttribute("aria-expanded", "false");
+        }
+
+        function updateHighlight() {
+            const items = dropdown.querySelectorAll("[data-artist-option]");
+            items.forEach((btn, idx) => {
+                const active = idx === activeIndex;
+                btn.classList.toggle("bg-primary/20", active);
+                btn.classList.toggle("text-primary", active);
+                btn.classList.toggle("text-white/85", !active);
+                btn.setAttribute("aria-selected", String(active));
+                if (active && typeof btn.scrollIntoView === "function") {
+                    btn.scrollIntoView({ block: "nearest" });
+                }
+            });
+        }
+
+        function selectUser(user) {
+            artistInput.value = user.name || "";
+            selectedArtistUserId = user.id;
+            close();
+            updateArtistHint();
+        }
+
+        function refresh() {
+            if (getUser?.()?.role !== "admin") {
+                close();
+                return;
+            }
+            const q = String(artistInput.value || "").trim().toLowerCase();
+            const scored = (adminUsers || [])
+                .filter((u) => {
+                    if (!q) return true;
+                    return (
+                        String(u.name || "").toLowerCase().includes(q) ||
+                        String(u.email || "").toLowerCase().includes(q)
+                    );
+                })
+                .sort((a, b) => {
+                    const aStart = q && String(a.name || "").toLowerCase().startsWith(q) ? 0 : 1;
+                    const bStart = q && String(b.name || "").toLowerCase().startsWith(q) ? 0 : 1;
+                    if (aStart !== bStart) return aStart - bStart;
+                    return String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" });
+                });
+
+            currentMatches = scored.slice(0, 10);
+            if (currentMatches.length === 0) {
+                close();
+                return;
+            }
+
+            isOpen = true;
+            activeIndex = 0;
+            dropdown.innerHTML = "";
+            currentMatches.forEach((u, idx) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.dataset.artistOption = String(u.id);
+                btn.setAttribute("role", "option");
+                btn.className =
+                    "w-full text-left px-3.5 py-2 text-xs hover:bg-primary/15 hover:text-primary transition-colors cursor-pointer flex items-center justify-between gap-3";
+
+                const leftWrap = document.createElement("span");
+                leftWrap.className = "min-w-0 flex flex-col";
+
+                const nameSpan = document.createElement("span");
+                nameSpan.className = "font-bold text-white truncate";
+                nameSpan.textContent = u.name || "";
+
+                const emailSpan = document.createElement("span");
+                emailSpan.className = "text-[10px] text-white/45 truncate";
+                emailSpan.textContent = u.email || "";
+
+                leftWrap.append(nameSpan, emailSpan);
+
+                const badgeSpan = document.createElement("span");
+                badgeSpan.className =
+                    "px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase tracking-wider text-white/65 flex-shrink-0";
+                badgeSpan.textContent = u.role === "admin" ? "Admin" : u.isImported ? "Imported" : "Student";
+
+                btn.append(leftWrap, badgeSpan);
+                btn.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    selectUser(u);
+                });
+                btn.addEventListener("mouseenter", () => {
+                    activeIndex = idx;
+                    updateHighlight();
+                });
+                dropdown.appendChild(btn);
+            });
+
+            dropdown.classList.remove("hidden");
+            artistInput.setAttribute("aria-expanded", "true");
+            updateHighlight();
+        }
+
+        artistInput.addEventListener("focus", refresh);
+        artistInput.addEventListener("input", () => {
+            const valLower = String(artistInput.value || "").trim().toLowerCase();
+            const exact = adminUsers.filter((u) => String(u.name || "").trim().toLowerCase() === valLower);
+            selectedArtistUserId = exact.length === 1 ? exact[0].id : null;
+            updateArtistHint();
+            refresh();
+        });
+        artistInput.addEventListener("blur", () => {
+            setTimeout(() => close(), 120);
+        });
+        artistInput.addEventListener("keydown", (e) => {
+            if (!isOpen || currentMatches.length === 0) {
+                if (e.key === "ArrowDown") {
+                    refresh();
+                }
+                return;
+            }
+            if (e.key === "ArrowDown") {
+                e.preventDefault();
+                activeIndex = (activeIndex + 1) % currentMatches.length;
+                updateHighlight();
+            } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                activeIndex = (activeIndex - 1 + currentMatches.length) % currentMatches.length;
+                updateHighlight();
+            } else if (e.key === "Enter" || e.key === "Tab") {
+                if (activeIndex >= 0 && activeIndex < currentMatches.length) {
+                    e.preventDefault();
+                    selectUser(currentMatches[activeIndex]);
+                }
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+            }
+        });
     }
 
     async function cleanupUnconfirmedIfNeeded() {
@@ -398,6 +600,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         getTags: () => getOrderedSuggestedTags(),
         onChange: renderSuggestedTagButtons,
     });
+    initArtistAutocomplete();
     tagsInput?.addEventListener("input", renderSuggestedTagButtons);
     tabMediaAudioBtn?.addEventListener("click", () => setMediaType("audio", { updateDefaultTags: true }));
     tabMediaVideoBtn?.addEventListener("click", () => setMediaType("video", { updateDefaultTags: true }));
@@ -454,6 +657,9 @@ export function initUploadModal({ getUser, onTrackSaved }) {
 
         const user = getUser?.();
         const isAdmin = user?.role === "admin";
+        artistWrap?.classList.toggle("hidden", !isAdmin);
+        selectedArtistUserId = null;
+        if (artistInput) artistInput.value = "";
         adminPublishWrap?.classList.toggle("hidden", !isAdmin);
         adminFeaturedWrap?.classList.add("hidden");
         if (adminFeaturedCheckbox) {
@@ -462,6 +668,10 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         }
         pseudoTitleBtn?.classList.toggle("hidden", !isAdmin);
         if (adminPublishCheckbox) adminPublishCheckbox.checked = false;
+        if (isAdmin) {
+            updateArtistHint();
+            refreshAdminUsers();
+        }
 
         dialog?.showModal();
     }
@@ -486,8 +696,15 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         adminPublishWrap?.classList.add("hidden");
 
         const isAdmin = getUser?.()?.role === "admin";
+        artistWrap?.classList.toggle("hidden", !isAdmin);
+        selectedArtistUserId = track.userId || null;
+        if (artistInput) artistInput.value = track.artist || "";
         pseudoTitleBtn?.classList.toggle("hidden", !isAdmin);
         adminFeaturedWrap?.classList.toggle("hidden", !isAdmin);
+        if (isAdmin) {
+            updateArtistHint();
+            refreshAdminUsers();
+        }
         if (adminFeaturedCheckbox) {
             const canFeature = Boolean(track.streamUrl) && track.status !== "processing" && track.status !== "failed";
             adminFeaturedCheckbox.checked = Boolean(track.featured);
@@ -534,6 +751,15 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                 }
 
                 const isAdmin = getUser?.()?.role === "admin";
+                if (isAdmin && artistInput) {
+                    const typedArtist = artistInput.value.trim();
+                    if (typedArtist) {
+                        formData.append("artist", typedArtist);
+                    }
+                    if (selectedArtistUserId) {
+                        formData.append("artistUserId", String(selectedArtistUserId));
+                    }
+                }
                 const canSubmitFeatured =
                     isAdmin &&
                     adminFeaturedCheckbox &&
@@ -564,6 +790,15 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             formData.append("year", yearInput.value.trim() || String(new Date().getFullYear()));
             formData.append("tags", tagsInput.value.trim());
             formData.append("description", descInput.value.trim());
+            if (getUser?.()?.role === "admin" && artistInput) {
+                const typedArtist = artistInput.value.trim();
+                if (typedArtist) {
+                    formData.append("artist", typedArtist);
+                }
+                if (selectedArtistUserId) {
+                    formData.append("artistUserId", String(selectedArtistUserId));
+                }
+            }
 
             if (sourceType === "file") {
                 const mediaFile = audioInput.files?.[0];

@@ -350,6 +350,7 @@ export function createDb(dbPath) {
                 year = ?,
                 tags_json = ?,
                 artist_name = ?,
+                user_id = COALESCE(?, user_id),
                 updated_at = datetime('now')
             WHERE id = ?
         `),
@@ -861,8 +862,8 @@ export function createDb(dbPath) {
             return stmts.getTrackById.get(trackId);
         },
 
-        updateTrackMeta(trackId, { title, description, year, tags, artistName }) {
-            stmts.updateTrackMeta.run(title, description, year, JSON.stringify(tags), artistName, trackId);
+        updateTrackMeta(trackId, { title, description, year, tags, artistName, userId = null }) {
+            stmts.updateTrackMeta.run(title, description, year, JSON.stringify(tags), artistName, userId ?? null, trackId);
             return stmts.getTrackById.get(trackId);
         },
 

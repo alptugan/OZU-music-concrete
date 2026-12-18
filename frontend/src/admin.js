@@ -1695,15 +1695,22 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
 
         if (activePanel === "users") {
             let previousStatus = null;
-            let ownerId = updatedTrack.userId || null;
+            let ownerId = null;
             userTracksCache.forEach((tracks, uid) => {
                 const idx = tracks.findIndex((t) => t.id === updatedTrack.id);
                 if (idx !== -1) {
                     previousStatus = tracks[idx].status;
-                    tracks[idx] = { ...tracks[idx], ...updatedTrack };
                     ownerId = uid;
+                    if (updatedTrack.userId && uid !== updatedTrack.userId) {
+                        return;
+                    }
+                    tracks[idx] = { ...tracks[idx], ...updatedTrack };
                 }
             });
+
+            if (ownerId && updatedTrack.userId && ownerId !== updatedTrack.userId) {
+                return false;
+            }
 
             if (miniPlayerTrack?.id === updatedTrack.id) {
                 miniPlayerTrack = { ...miniPlayerTrack, ...updatedTrack };

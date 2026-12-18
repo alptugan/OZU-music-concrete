@@ -1223,6 +1223,26 @@ async function init() {
                     }
                 }
             }
+            const createdForOtherStudent =
+                payload && !payload.action && payload.userId && payload.userId !== authState.user?.id;
+            if (createdForOtherStudent && authState.user?.role === "admin") {
+                if (payload.status === "approved") {
+                    const targetView = payload.mediaType === "video" ? "videos" : "feed";
+                    if (currentView === targetView) {
+                        await (targetView === "videos" ? loadVideos({ reset: true }) : loadFeed({ reset: true }));
+                    } else {
+                        await switchView(targetView);
+                    }
+                } else {
+                    adminView.setState({ panel: "queue", status: "pending" });
+                    if (currentView === "admin") {
+                        await adminView.load();
+                    } else {
+                        await switchView("admin");
+                    }
+                }
+                return;
+            }
             if (currentView === "mine") {
                 await loadMyTracks(uploadModal, openVideoDetail);
             } else if (currentView === "admin") {

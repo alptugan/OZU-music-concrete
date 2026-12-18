@@ -370,6 +370,14 @@ export function updateSongCardMeta(card, song) {
         titleEl.title = song.title || "";
     }
 
+    const artistEl = card.querySelector("[data-card-artist]");
+    if (artistEl && song.artist !== undefined) {
+        artistEl.textContent = song.artist || "";
+        if (artistEl.hasAttribute("data-artist-user-id") && song.userId) {
+            artistEl.dataset.artistUserId = String(song.userId);
+        }
+    }
+
     const coverTrigger = card.querySelector("[data-cover-lightbox]");
     if (coverTrigger) {
         coverTrigger.setAttribute("aria-label", `View ${song.title || "track"} cover art`);

@@ -1285,3 +1285,129 @@ test("video workflow: upload quiet MP4, transcode 1080p stream + poster, warn-on
     assert.equal(specRes.status, 200);
     assert.match(specRes.headers.get("content-type") || "", /image\/png/);
 });
+
+test("admin can attribute uploaded videos to existing or new students and reassign via PATCH; students cannot spoof author", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-sonic-author-test-"));
+    const mp4Path = path.join(tmpDir, "student-scene.mp4");
+    createTestMp4(mp4Path, "-16dB");
+    const mp4Buffer = await fsp.readFile(mp4Path);
+
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret: "test-session-secret-0123456789abcdef",
+        devAuthBypass: true,
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["instructor@ozyegin.edu.tr"]),
+        frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const student = new CookieClient(baseUrl);
+    const admin = new CookieClient(baseUrl);
+
+    const stuLogin = await student.json("/api/auth/dev-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "deniz.demir@ozu.edu.tr", name: "Deniz Demir", role: "student" }),
+    });
+    assert.equal(stuLogin.res.status, 200);
+    const studentUser = stuLogin.data.user;
+
+    const admLogin = await admin.json("/api/auth/dev-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "instructor@ozyegin.edu.tr", name: "Alp Tuğan", role: "admin" }),
+    });
+    assert.equal(admLogin.res.status, 200);
+    const adminUser = admLogin.data.user;
+
+    // 1. Admin uploads a video typing a new student name ("Ege Kaya")
+    const formNewStudent = new FormData();
+    formNewStudent.set("mediaType", "video");
+    formNewStudent.set("title", "Documentary Cut 01");
+    formNewStudent.set("year", "2026");
+    formNewStudent.set("tags", JSON.stringify(["Documentary", "Voice-Over"]));
+    formNewStudent.set("artist", "Ege Kaya");
+    formNewStudent.set("publishImmediately", "true");
+    formNewStudent.set("media", new File([mp4Buffer], "ege.mp4", { type: "video/mp4" }));
+
+    const uploadNewRes = await admin.json("/api/tracks", { method: "POST", body: formNewStudent });
+    assert.equal(uploadNewRes.res.status, 202);
+    const trackNew = uploadNewRes.data.track;
+    assert.equal(trackNew.artist, "Ege Kaya");
+    assert.notEqual(trackNew.userId, adminUser.id);
+
+    await pollUntil(async () => {
+        const res = await admin.json(`/api/tracks/${trackNew.id}`);
+        return res.data?.track?.status !== "processing" ? res.data.track : null;
+    });
+
+    // 2. Admin uploads a video selecting an existing student by artistUserId
+    const formExistingStudent = new FormData();
+    formExistingStudent.set("mediaType", "video");
+    formExistingStudent.set("title", "Cartoon Foley Pass");
+    formExistingStudent.set("year", "2026");
+    formExistingStudent.set("tags", JSON.stringify(["Cartoon", "Foley"]));
+    formExistingStudent.set("artist", studentUser.name);
+    formExistingStudent.set("artistUserId", String(studentUser.id));
+    formExistingStudent.set("media", new File([mp4Buffer], "deniz.mp4", { type: "video/mp4" }));
+
+    const uploadExistingRes = await admin.json("/api/tracks", { method: "POST", body: formExistingStudent });
+    assert.equal(uploadExistingRes.res.status, 202);
+    const trackExisting = uploadExistingRes.data.track;
+    assert.equal(trackExisting.userId, studentUser.id);
+    assert.equal(trackExisting.artist, "Deniz Demir");
+
+    await pollUntil(async () => {
+        const res = await admin.json(`/api/tracks/${trackExisting.id}`);
+        return res.data?.track?.status !== "processing" ? res.data.track : null;
+    });
+
+    // 3. Admin reassigns an existing track to a different student via PATCH
+    const patchRes = await admin.json(`/api/tracks/${trackNew.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            title: "Documentary Cut 01",
+            artist: studentUser.name,
+            artistUserId: studentUser.id,
+        }),
+    });
+    assert.equal(patchRes.res.status, 200);
+    assert.equal(patchRes.data.track.userId, studentUser.id);
+    assert.equal(patchRes.data.track.artist, "Deniz Demir");
+
+    // 4. Non-admin student passing artist/artistUserId is ignored and stays bound to studentUser
+    const spoofForm = new FormData();
+    spoofForm.set("mediaType", "video");
+    spoofForm.set("title", "Student Genuine Upload");
+    spoofForm.set("year", "2026");
+    spoofForm.set("tags", JSON.stringify(["Animation"]));
+    spoofForm.set("artist", "Alp Tuğan");
+    spoofForm.set("artistUserId", String(adminUser.id));
+    spoofForm.set("media", new File([mp4Buffer], "spoof.mp4", { type: "video/mp4" }));
+
+    const spoofRes = await student.json("/api/tracks", { method: "POST", body: spoofForm });
+    assert.equal(spoofRes.res.status, 202);
+    assert.equal(spoofRes.data.track.userId, studentUser.id);
+    assert.equal(spoofRes.data.track.artist, "Deniz Demir");
+
+    await pollUntil(async () => {
+        const res = await student.json(`/api/tracks/${spoofRes.data.track.id}`);
+        return res.data?.track?.status !== "processing" ? res.data.track : null;
+    });
+});
