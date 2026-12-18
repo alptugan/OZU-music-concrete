@@ -9,6 +9,7 @@ import {
     ensureTrackSpectrogram,
     extractGDriveFileId,
     getRejectedLufsReport,
+    optimizeImageToJpeg,
     VIDEO_FILE_EXTS,
 } from "../audioPipeline.js";
 import { slugifyArtist } from "../gdriveFolder.js";
@@ -299,6 +300,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
         async (req, res, next) => {
             const mediaFile = req.files?.media?.[0] || req.files?.audio?.[0] || null;
             const coverFile = req.files?.cover?.[0] || null;
+            let optimizedCoverPath = null;
             let keepMediaForPipeline = false;
 
             try {
@@ -342,8 +344,18 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                     });
                 }
 
-                if (coverFile && coverFile.size > config.maxCoverMb * 1024 * 1024) {
-                    return res.status(413).json({ error: `Cover image must be under ${config.maxCoverMb} MB.` });
+                if (coverFile) {
+                    if (coverFile.size > config.maxCoverMb * 1024 * 1024) {
+                        return res.status(413).json({ error: `Cover image must be under ${config.maxCoverMb} MB.` });
+                    }
+                    optimizedCoverPath = `${coverFile.path}.opt.jpg`;
+                    try {
+                        await optimizeImageToJpeg(coverFile.path, optimizedCoverPath, { maxDimension: 1200, quality: 4 });
+                    } catch {
+                        return res.status(400).json({
+                            error: "Invalid image file. Please upload a valid JPEG, PNG, or WebP image.",
+                        });
+                    }
                 }
 
                 // Only instructors/admins can opt to publish immediately; students always enter approval queue
@@ -387,10 +399,9 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 });
                 db.ensureTagsExist(tags);
 
-                if (coverFile) {
-                    const coverExt = ALLOWED_IMAGE_MIME.get(coverFile.mimetype) || ".jpg";
-                    const coverKey = `covers/${track.id}${coverExt}`;
-                    await storage.putFile(coverKey, coverFile.path, coverFile.mimetype);
+                if (optimizedCoverPath) {
+                    const coverKey = `covers/${track.id}.jpg`;
+                    await storage.putFile(coverKey, optimizedCoverPath, "image/jpeg");
                     db.setTrackCover(track.id, coverKey);
                 }
 
@@ -418,6 +429,9 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             } catch (err) {
                 next(err);
             } finally {
+                if (optimizedCoverPath) {
+                    await fsp.rm(optimizedCoverPath, { force: true }).catch(() => {});
+                }
                 if (coverFile?.path) {
                     await fsp.rm(coverFile.path, { force: true }).catch(() => {});
                 }
@@ -430,6 +444,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
 
     router.patch("/:id", requireAuth, trackUpload.single("cover"), async (req, res, next) => {
         const coverFile = req.file || null;
+        let optimizedCoverPath = null;
         try {
             const trackId = Number(req.params.id);
             if (!Number.isInteger(trackId) || trackId <= 0) {
@@ -477,12 +492,19 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 if (coverFile.size > config.maxCoverMb * 1024 * 1024) {
                     return res.status(413).json({ error: `Cover image must be under ${config.maxCoverMb} MB.` });
                 }
-                const coverExt = ALLOWED_IMAGE_MIME.get(coverFile.mimetype) || ".jpg";
-                const coverKey = `covers/${trackId}${coverExt}`;
+                optimizedCoverPath = `${coverFile.path}.opt.jpg`;
+                try {
+                    await optimizeImageToJpeg(coverFile.path, optimizedCoverPath, { maxDimension: 1200, quality: 4 });
+                } catch {
+                    return res.status(400).json({
+                        error: "Invalid image file. Please upload a valid JPEG, PNG, or WebP image.",
+                    });
+                }
+                const coverKey = `covers/${trackId}.jpg`;
                 if (existing.cover_key && existing.cover_key !== coverKey) {
                     await storage.deleteObject(existing.cover_key).catch(() => {});
                 }
-                await storage.putFile(coverKey, coverFile.path, coverFile.mimetype);
+                await storage.putFile(coverKey, optimizedCoverPath, "image/jpeg");
                 db.setTrackCover(trackId, coverKey);
             }
 
@@ -521,6 +543,9 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
         } catch (err) {
             next(err);
         } finally {
+            if (optimizedCoverPath) {
+                await fsp.rm(optimizedCoverPath, { force: true }).catch(() => {});
+            }
             if (coverFile?.path) {
                 await fsp.rm(coverFile.path, { force: true }).catch(() => {});
             }
@@ -549,6 +574,8 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 storage.deleteObject(existing.original_key).catch(() => {}),
                 storage.deleteObject(existing.stream_key).catch(() => {}),
                 storage.deleteObject(existing.cover_key).catch(() => {}),
+                storage.deleteObject(`spectrograms/${trackId}-log.jpg`).catch(() => {}),
+                storage.deleteObject(`spectrograms/${trackId}-lin.jpg`).catch(() => {}),
                 storage.deleteObject(`spectrograms/${trackId}-log.png`).catch(() => {}),
                 storage.deleteObject(`spectrograms/${trackId}-lin.png`).catch(() => {}),
             ]);
@@ -685,19 +712,28 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
 
             const rawScale = String(req.query.scale || "log").toLowerCase();
             const scale = rawScale === "lin" || rawScale === "linear" ? "lin" : "log";
-            const key = `spectrograms/${trackId}-${scale}.png`;
+            const jpgKey = `spectrograms/${trackId}-${scale}.jpg`;
+            const legacyPngKey = `spectrograms/${trackId}-${scale}.png`;
 
             let obj;
+            let contentType = "image/jpeg";
             try {
-                obj = await storage.getStream(key, null);
+                obj = await storage.getStream(jpgKey, null);
             } catch (err) {
                 if (err.statusCode !== 404) throw err;
-                await ensureTrackSpectrogram({ track, scale, storage });
-                obj = await storage.getStream(key, null);
+                try {
+                    obj = await storage.getStream(legacyPngKey, null);
+                    contentType = "image/png";
+                } catch (legacyErr) {
+                    if (legacyErr.statusCode !== 404) throw legacyErr;
+                    const generatedKey = await ensureTrackSpectrogram({ track, scale, storage });
+                    obj = await storage.getStream(generatedKey, null);
+                    contentType = "image/jpeg";
+                }
             }
 
             res.status(200);
-            res.setHeader("Content-Type", "image/png");
+            res.setHeader("Content-Type", contentType);
             if (obj.contentLength != null) {
                 res.setHeader("Content-Length", String(obj.contentLength));
             }

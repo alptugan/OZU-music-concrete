@@ -273,14 +273,15 @@ export async function measureLoudness(filePath) {
 }
 
 /**
- * Generate a 1200x256 spectrogram PNG using ffmpeg showspectrumpic.
- * @param {"log" | "lin"} scale
+ * Optimize a user-uploaded image (cover or avatar) to compressed JPEG, resizing down to maxDimension
+ * without upscaling and compositing any alpha channel onto a dark background (#141414).
  */
-export async function generateSpectrogramPng(inputPath, outputPath, scale = "log") {
-    const isLin = scale === "lin" || scale === "linear";
-    const filter = isLin
-        ? "showspectrumpic=s=1200x256:mode=combined:color=magma:scale=log:fscale=lin:legend=0:start=0:stop=20000:drange=90"
-        : "showspectrumpic=s=1200x256:mode=combined:color=magma:scale=log:fscale=log:legend=0:start=20:stop=20000:drange=90";
+export async function optimizeImageToJpeg(inputPath, outputPath, { maxDimension = 1200, quality = 4 } = {}) {
+    const maxDim = Math.max(64, Math.round(Number(maxDimension) || 1200));
+    const qVal = Math.max(1, Math.min(31, Math.round(Number(quality) || 4)));
+    const filterComplex =
+        `scale='min(${maxDim},iw)':'min(${maxDim},ih)':force_original_aspect_ratio=decrease,` +
+        `format=rgba,split[bg][fg];[bg]drawbox=color=0x141414:t=fill[bg2];[bg2][fg]overlay=format=auto,format=yuvj420p`;
 
     await runCommand("ffmpeg", [
         "-y",
@@ -288,13 +289,88 @@ export async function generateSpectrogramPng(inputPath, outputPath, scale = "log
         "error",
         "-i",
         inputPath,
-        "-lavfi",
-        filter,
+        "-filter_complex",
+        filterComplex,
         "-frames:v",
         "1",
+        "-q:v",
+        String(qVal),
         outputPath,
     ]);
+
+    const stats = await fsp.stat(outputPath).catch(() => null);
+    if (!stats || stats.size === 0) {
+        throw new Error("Failed to optimize uploaded image.");
+    }
+    return outputPath;
 }
+
+/**
+ * Inspect frame luminance/saturation stats via ffmpeg signalstats to detect black or flat blank frames.
+ */
+export async function inspectFrameStats(imagePath) {
+    const { stdout } = await runCommand("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        imagePath,
+        "-frames:v",
+        "1",
+        "-vf",
+        "signalstats,metadata=mode=print:file=-",
+        "-f",
+        "null",
+        "-",
+    ]);
+
+    const readMetric = (key) => {
+        const match = new RegExp(`lavfi\\.signalstats\\.${key}=(-?\\d+(?:\\.\\d+)?)`).exec(stdout);
+        return match ? Number(match[1]) : null;
+    };
+
+    const yAvg = readMetric("YAVG");
+    const yLow = readMetric("YLOW");
+    const yHigh = readMetric("YHIGH");
+    const yMin = readMetric("YMIN");
+    const yMax = readMetric("YMAX");
+    const satAvg = readMetric("SATAVG") ?? 0;
+
+    if (yAvg === null || yLow === null || yHigh === null || yMin === null || yMax === null) {
+        return { yAvg, yRange: null, yFullSpan: null, satAvg, isBlankOrBlack: false, score: 0 };
+    }
+
+    const yRange = yHigh - yLow;
+    const yFullSpan = yMax - yMin;
+    const isBlack = yAvg < 20 && yHigh < 28;
+    const isBlankFlat = yRange < 12 && yFullSpan < 24 && satAvg < 10;
+    const isBlankOrBlack = isBlack || isBlankFlat;
+    const score = yRange * 2 + satAvg + (yAvg > 20 && yAvg < 235 ? 20 : 0);
+
+    return { yAvg, yLow, yHigh, yMin, yMax, yRange, yFullSpan, satAvg, isBlankOrBlack, score };
+}
+
+/**
+ * Generate a 1200x256 spectrogram image (JPEG or PNG) using ffmpeg showspectrumpic.
+ * @param {"log" | "lin"} scale
+ */
+export async function generateSpectrogramPng(inputPath, outputPath, scale = "log") {
+    const isLin = scale === "lin" || scale === "linear";
+    const baseFilter = isLin
+        ? "showspectrumpic=s=1200x256:mode=combined:color=magma:scale=log:fscale=lin:legend=0:start=0:stop=20000:drange=90"
+        : "showspectrumpic=s=1200x256:mode=combined:color=magma:scale=log:fscale=log:legend=0:start=20:stop=20000:drange=90";
+
+    const isJpeg = /\.jpe?g$/i.test(outputPath);
+    const filter = isJpeg ? `${baseFilter},format=yuvj420p` : baseFilter;
+    const args = ["-y", "-v", "error", "-i", inputPath, "-lavfi", filter, "-frames:v", "1"];
+    if (isJpeg) {
+        args.push("-q:v", "3");
+    }
+    args.push(outputPath);
+
+    await runCommand("ffmpeg", args);
+}
+
+export const generateSpectrogramImage = generateSpectrogramPng;
 
 /**
  * Transcode input video to 1080p max H.264/AAC MP4 with faststart atom for range streaming.
@@ -330,43 +406,79 @@ export async function transcodeToStreamMp4(inputPath, outputPath) {
     ]);
 }
 
-/**
- * Extract a representative 16:9/original-aspect JPEG poster frame from a video.
- */
-export async function extractVideoPoster(inputPath, outputPath, duration = 0) {
-    const seekSec = duration > 1.0 ? Math.min(2.0, duration * 0.2) : Math.max(0, duration * 0.2);
-    await runCommand("ffmpeg", [
-        "-y",
-        "-v",
-        "error",
-        "-ss",
-        seekSec.toFixed(2),
+async function extractFrameAtTimestamp(inputPath, outputPath, seekSec = 0) {
+    const args = ["-y", "-v", "error"];
+    if (seekSec > 0) {
+        args.push("-ss", seekSec.toFixed(2));
+    }
+    args.push(
         "-i",
         inputPath,
         "-frames:v",
         "1",
         "-vf",
-        "scale='min(1280,iw)':-2",
+        "scale='min(1280,iw)':-2,format=yuvj420p",
         "-q:v",
         "3",
         outputPath,
-    ]);
-    const stats = await fsp.stat(outputPath).catch(() => null);
+    );
+    await runCommand("ffmpeg", args);
+}
+
+/**
+ * Extract a representative non-black/non-blank JPEG poster frame from a video.
+ * Falls back across middle-section timestamps if the initial frame is black or flat.
+ */
+export async function extractVideoPoster(inputPath, outputPath, duration = 0) {
+    const primarySeek = duration > 1.0 ? Math.min(2.0, duration * 0.2) : Math.max(0, duration * 0.2);
+    await extractFrameAtTimestamp(inputPath, outputPath, primarySeek);
+
+    let stats = await fsp.stat(outputPath).catch(() => null);
     if (!stats || stats.size === 0) {
-        await runCommand("ffmpeg", [
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            inputPath,
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale='min(1280,iw)':-2",
-            "-q:v",
-            "3",
-            outputPath,
-        ]);
+        await extractFrameAtTimestamp(inputPath, outputPath, 0);
+        stats = await fsp.stat(outputPath).catch(() => null);
+        if (!stats || stats.size === 0) {
+            return;
+        }
+    }
+
+    const initialMetrics = await inspectFrameStats(outputPath).catch(() => null);
+    if (!initialMetrics?.isBlankOrBlack || duration <= 0.5) {
+        return;
+    }
+
+    const maxSeek = Math.max(0, duration - 0.05);
+    const ratios = [0.5, 0.4, 0.6, 0.35, 0.65];
+    const candidates = [];
+    for (const ratio of ratios) {
+        const ts = Math.min(maxSeek, Math.max(0, duration * ratio));
+        if (Math.abs(ts - primarySeek) < 0.15) continue;
+        if (candidates.some((prev) => Math.abs(prev - ts) < 0.15)) continue;
+        candidates.push(ts);
+    }
+
+    let bestScore = initialMetrics.score;
+    const candPath = `${outputPath}.cand.jpg`;
+    try {
+        for (const ts of candidates) {
+            await extractFrameAtTimestamp(inputPath, candPath, ts).catch(() => {});
+            const candStat = await fsp.stat(candPath).catch(() => null);
+            if (!candStat || candStat.size === 0) continue;
+
+            const candMetrics = await inspectFrameStats(candPath).catch(() => null);
+            if (!candMetrics) continue;
+
+            if (!candMetrics.isBlankOrBlack) {
+                await fsp.rename(candPath, outputPath);
+                return;
+            }
+            if (candMetrics.score > bestScore) {
+                await fsp.copyFile(candPath, outputPath);
+                bestScore = candMetrics.score;
+            }
+        }
+    } finally {
+        await fsp.rm(candPath, { force: true }).catch(() => {});
     }
 }
 
@@ -612,9 +724,9 @@ export async function processTrackAudioNow({
 
         for (const scale of ["log", "lin"]) {
             try {
-                const specPath = path.join(workDir, `spec-${scale}.png`);
+                const specPath = path.join(workDir, `spec-${scale}.jpg`);
                 await generateSpectrogramPng(isVideo ? analysisInputPath : inputPath, specPath, scale);
-                await storage.putFile(`spectrograms/${trackId}-${scale}.png`, specPath, "image/png");
+                await storage.putFile(`spectrograms/${trackId}-${scale}.jpg`, specPath, "image/jpeg");
             } catch (specErr) {
                 console.warn(`[audioPipeline] Spectrogram (${scale}) skipped for track ${trackId}: ${specErr.message}`);
             }
@@ -689,7 +801,7 @@ export function enqueueLoudnessBackfill(params) {
 const inflightSpectrograms = new Map();
 
 /**
- * Lazily generate and cache a track's spectrogram PNG in storage (deduplicated per track+scale).
+ * Lazily generate and cache a track's spectrogram JPEG in storage (deduplicated per track+scale).
  */
 export async function ensureTrackSpectrogram({ track, scale = "log", storage }) {
     const normScale = scale === "lin" || scale === "linear" ? "lin" : "log";
@@ -707,12 +819,12 @@ export async function ensureTrackSpectrogram({ track, scale = "log", storage }) 
         try {
             const ext = path.extname(sourceKey) || ".mp3";
             const srcPath = path.join(workDir, `source${ext}`);
-            const outPath = path.join(workDir, `spec-${normScale}.png`);
+            const outPath = path.join(workDir, `spec-${normScale}.jpg`);
             const obj = await storage.getStream(sourceKey, null);
             await pipeline(obj.stream, fs.createWriteStream(srcPath));
             await generateSpectrogramPng(srcPath, outPath, normScale);
-            const storageKey = `spectrograms/${track.id}-${normScale}.png`;
-            await storage.putFile(storageKey, outPath, "image/png");
+            const storageKey = `spectrograms/${track.id}-${normScale}.jpg`;
+            await storage.putFile(storageKey, outPath, "image/jpeg");
             return storageKey;
         } finally {
             await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});

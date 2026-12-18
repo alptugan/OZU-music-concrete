@@ -590,6 +590,13 @@
             </div>
 
             <div id="upload-form-fields" class="flex flex-col gap-4">
+                <div id="upload-form-error" role="alert" class="hidden">
+                    <div class="px-3.5 py-2.5 rounded-lg bg-red-950/90 border border-red-500/40 text-xs text-red-100 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-base text-red-400 flex-shrink-0">error</span>
+                        <span id="upload-form-error-text" class="leading-snug"></span>
+                    </div>
+                </div>
+
                 <div id="upload-media-tabs" class="grid grid-cols-2 gap-2 p-1 bg-surface-container-highest rounded-lg">
                     <button id="tab-media-audio" type="button" class="source-tab active py-2 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-1.5">
                         <span class="material-symbols-outlined text-base">graphic_eq</span>
@@ -965,7 +972,7 @@
     </dialog>
 
     <!-- Toast Container -->
-    <div id="toast-container" class="fixed bottom-6 right-6 z-[60] flex flex-col gap-2"></div>
+    <div id="toast-container" class="fixed top-5 right-6 z-[60] flex flex-col gap-2 pointer-events-none"></div>
 
     <script type="module" src="/src/main.js"></script>
 </body>

@@ -33,6 +33,8 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     const dialog = document.getElementById("upload-dialog");
     const form = document.getElementById("upload-form");
     const formFieldsWrap = document.getElementById("upload-form-fields");
+    const formErrorEl = document.getElementById("upload-form-error");
+    const formErrorTextEl = document.getElementById("upload-form-error-text");
     const heading = document.getElementById("upload-dialog-title");
     const cancelBtn = document.getElementById("upload-cancel-btn");
     const submitBtn = document.getElementById("upload-submit-btn");
@@ -316,6 +318,17 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         });
     }
 
+    function clearFormError() {
+        formErrorEl?.classList.add("hidden");
+        if (formErrorTextEl) formErrorTextEl.textContent = "";
+    }
+
+    function showFormError(message) {
+        if (formErrorTextEl) formErrorTextEl.textContent = message;
+        formErrorEl?.classList.remove("hidden");
+        formErrorEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+
     async function cleanupUnconfirmedIfNeeded() {
         const id = pendingConfirmTrackId;
         if (!id) return;
@@ -328,6 +341,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     }
 
     audioInput?.addEventListener("change", async () => {
+        clearFormError();
         measuredClientLufs = null;
         const file = audioInput.files?.[0];
         if (!file || !lufsPreviewEl) {
@@ -363,6 +377,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     });
 
     function setMediaType(next, { updateDefaultTags = false } = {}) {
+        clearFormError();
         mediaType = next === "video" ? "video" : "audio";
         const isVideo = mediaType === "video";
         tabMediaAudioBtn?.classList.toggle("active", !isVideo);
@@ -412,6 +427,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     }
 
     function setSourceType(next) {
+        clearFormError();
         sourceType = next;
         const isFile = next === "file";
         filePanel?.classList.toggle("hidden", !isFile);
@@ -602,6 +618,8 @@ export function initUploadModal({ getUser, onTrackSaved }) {
     });
     initArtistAutocomplete();
     tagsInput?.addEventListener("input", renderSuggestedTagButtons);
+    titleInput?.addEventListener("input", clearFormError);
+    gdriveInput?.addEventListener("input", clearFormError);
     tabMediaAudioBtn?.addEventListener("click", () => setMediaType("audio", { updateDefaultTags: true }));
     tabMediaVideoBtn?.addEventListener("click", () => setMediaType("video", { updateDefaultTags: true }));
     tabFileBtn?.addEventListener("click", () => setSourceType("file"));
@@ -645,6 +663,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         measuredClientLufs = null;
         pendingConfirmTrackId = null;
         form?.reset();
+        clearFormError();
         resetProgress();
         showFormView();
         lufsPreviewEl?.classList.add("hidden");
@@ -684,6 +703,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         measuredClientLufs = null;
         pendingConfirmTrackId = null;
         form?.reset();
+        clearFormError();
         resetProgress();
         showFormView();
         lufsPreviewEl?.classList.add("hidden");
@@ -731,9 +751,12 @@ export function initUploadModal({ getUser, onTrackSaved }) {
 
     form?.addEventListener("submit", async (e) => {
         e.preventDefault();
+        clearFormError();
         const title = titleInput.value.trim();
         if (!title) {
-            showToast("Please enter a track title.", "error");
+            const msg = "Please enter a track title.";
+            showFormError(msg);
+            showToast(msg, "error");
             return;
         }
 
@@ -803,19 +826,19 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             if (sourceType === "file") {
                 const mediaFile = audioInput.files?.[0];
                 if (!mediaFile) {
-                    showToast(
+                    const msg =
                         mediaType === "video"
                             ? "Please choose a video file to upload."
-                            : "Please choose an audio file to upload.",
-                        "error",
-                    );
+                            : "Please choose an audio file to upload.";
+                    showFormError(msg);
+                    showToast(msg, "error");
                     return;
                 }
                 if (mediaType === "video" && mediaFile.size > MAX_DIRECT_VIDEO_BYTES) {
-                    showToast(
-                        "Direct video uploads must be under 95 MB. Please share via Google Drive Link (up to 500 MB).",
-                        "error",
-                    );
+                    const msg =
+                        "Direct video uploads must be under 95 MB. Please share via Google Drive Link (up to 500 MB).";
+                    showFormError(msg);
+                    showToast(msg, "error");
                     return;
                 }
                 formData.append("audio", mediaFile);
@@ -825,7 +848,9 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             } else {
                 const gdriveUrl = gdriveInput.value.trim();
                 if (!gdriveUrl) {
-                    showToast("Please paste a Google Drive share link.", "error");
+                    const msg = "Please paste a Google Drive share link.";
+                    showFormError(msg);
+                    showToast(msg, "error");
                     return;
                 }
                 formData.append("gdriveUrl", gdriveUrl);
@@ -895,6 +920,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
             );
             onTrackSaved?.(finalStatus.track);
         } catch (err) {
+            showFormError(err.message);
             showToast(err.message, "error");
         } finally {
             submitBtn.disabled = false;

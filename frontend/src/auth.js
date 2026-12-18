@@ -1,8 +1,25 @@
 import { apiGet, apiPatch, apiPost } from "./api.js";
 import { escapeHtml } from "./songRenderer.js";
 
+function getToastHost() {
+    const openDialogs = document.querySelectorAll("dialog[open]");
+    const topDialog = openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : null;
+    if (topDialog) {
+        let host = topDialog.querySelector("[data-dialog-toast-host]");
+        if (!host) {
+            host = document.createElement("div");
+            host.dataset.dialogToastHost = "true";
+            host.className =
+                "fixed top-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-2 pointer-events-none w-[min(92vw,28rem)]";
+            topDialog.appendChild(host);
+        }
+        return host;
+    }
+    return document.getElementById("toast-container");
+}
+
 export function showToast(message, type = "info") {
-    const container = document.getElementById("toast-container");
+    const container = getToastHost();
     if (!container) return;
 
     const toast = document.createElement("div");
@@ -13,7 +30,7 @@ export function showToast(message, type = "info") {
               ? "bg-emerald-950/95 border-emerald-500/40 text-emerald-100"
               : "bg-surface-container border-white/15 text-white";
 
-    toast.className = `px-4 py-3 rounded-lg border shadow-2xl text-sm backdrop-blur-md transition-all duration-300 max-w-md ${colorCls}`;
+    toast.className = `pointer-events-auto px-4 py-3 rounded-lg border shadow-2xl text-sm backdrop-blur-md transition-all duration-300 max-w-md ${colorCls}`;
     toast.textContent = message;
     container.appendChild(toast);
 

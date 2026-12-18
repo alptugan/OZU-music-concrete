@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { inspectFrameStats } from "../src/audioPipeline.js";
 import { buildGoogleAuthUrl, createSessionToken, isAllowedOzuAccount, SESSION_COOKIE } from "../src/auth.js";
 import { createDb } from "../src/db.js";
 import { createApp } from "../src/index.js";
@@ -312,15 +313,15 @@ test("end-to-end archive workflow: auth, profile, upload, ffmpeg peaks, range st
     assert.equal(anonStreamApproved.status, 206);
     assert.equal(anonStreamApproved.headers.get("content-disposition"), "inline");
 
-    // Precomputed log & linear spectrograms return valid PNGs; missing cache is lazily regenerated
+    // Precomputed log & linear spectrograms return valid JPEGs; missing cache is lazily regenerated
     for (const sc of ["log", "lin"]) {
         const specRes = await anon.fetch(`/api/tracks/${trackId}/spectrogram?scale=${sc}`);
         assert.equal(specRes.status, 200);
-        assert.equal(specRes.headers.get("content-type"), "image/png");
+        assert.equal(specRes.headers.get("content-type"), "image/jpeg");
         const specBuf = Buffer.from(await specRes.arrayBuffer());
-        assert.deepEqual(specBuf.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+        assert.deepEqual(specBuf.subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
     }
-    const logSpecFile = path.join(tmpDir, "data", "storage", "spectrograms", `${trackId}-log.png`);
+    const logSpecFile = path.join(tmpDir, "data", "storage", "spectrograms", `${trackId}-log.jpg`);
     await fsp.rm(logSpecFile, { force: true });
     assert.equal(fs.existsSync(logSpecFile), false);
     const regenSpecRes = await anon.fetch(`/api/tracks/${trackId}/spectrogram?scale=log`);
@@ -1283,7 +1284,7 @@ test("video workflow: upload quiet MP4, transcode 1080p stream + poster, warn-on
 
     const specRes = await anon.fetch(`/api/tracks/${createdTrack.id}/spectrogram`);
     assert.equal(specRes.status, 200);
-    assert.match(specRes.headers.get("content-type") || "", /image\/png/);
+    assert.match(specRes.headers.get("content-type") || "", /image\/jpeg/);
 });
 
 test("admin can attribute uploaded videos to existing or new students and reassign via PATCH; students cannot spoof author", async (t) => {
@@ -1410,4 +1411,171 @@ test("admin can attribute uploaded videos to existing or new students and reassi
         const res = await student.json(`/api/tracks/${spoofRes.data.track.id}`);
         return res.data?.track?.status !== "processing" ? res.data.track : null;
     });
+});
+
+test("PNG covers and avatars are resized & converted to JPEG, and black-intro videos grab middle poster frame", async (t) => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-sonic-img-poster-test-"));
+
+    // Create oversized RGBA PNG cover (1600x900) and avatar (1000x1000)
+    const coverPngPath = path.join(tmpDir, "cover-large.png");
+    const avatarPngPath = path.join(tmpDir, "avatar-large.png");
+    for (const [outPath, dims] of [
+        [coverPngPath, "1600x900"],
+        [avatarPngPath, "1000x1000"],
+    ]) {
+        const r = spawnSync(
+            "ffmpeg",
+            ["-y", "-v", "error", "-f", "lavfi", "-i", `color=c=crimson@0.6:s=${dims}:d=1,format=rgba`, "-frames:v", "1", outPath],
+            { encoding: "utf8" },
+        );
+        assert.equal(r.status, 0, r.stderr);
+    }
+
+    // Create a 6s MP4 with a 2.5s pure-black intro followed by a colorful middle section
+    const blackIntroMp4 = path.join(tmpDir, "black-intro.mp4");
+    const vidGen = spawnSync(
+        "ffmpeg",
+        [
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x180:d=2.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=3.5:size=320x180:rate=24",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=6:sample_rate=48000",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v];[2:a]volume=-16dB[a]",
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            blackIntroMp4,
+        ],
+        { encoding: "utf8" },
+    );
+    assert.equal(vidGen.status, 0, vidGen.stderr);
+
+    const wavPath = path.join(tmpDir, "tone.wav");
+    createTestWav(wavPath);
+
+    const { app, db } = await createApp({
+        nodeEnv: "test",
+        dataDir: path.join(tmpDir, "data"),
+        dbPath: path.join(tmpDir, "data", "archive.db"),
+        storageDriver: "local",
+        sessionSecret: "test-session-secret-0123456789abcdef",
+        devAuthBypass: true,
+        allowedDomains: ["ozu.edu.tr", "ozyegin.edu.tr"],
+        adminEmails: new Set(["instructor@ozyegin.edu.tr"]),
+        frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
+    });
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    t.after(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        db.close();
+        await fsp.rm(tmpDir, { recursive: true, force: true });
+    });
+
+    const student = new CookieClient(baseUrl);
+    const stuLogin = await student.json("/api/auth/dev-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "poster.student@ozu.edu.tr", name: "Poster Tester", role: "student" }),
+    });
+    assert.equal(stuLogin.res.status, 200);
+    const userId = stuLogin.data.user.id;
+
+    // 1. PNG avatar upload -> resized <= 512x512 JPEG
+    const avatarForm = new FormData();
+    avatarForm.set("name", "Poster Tester");
+    avatarForm.set("avatar", new File([await fsp.readFile(avatarPngPath)], "avatar.png", { type: "image/png" }));
+    const avatarPatch = await student.json("/api/users/me", { method: "PATCH", body: avatarForm });
+    assert.equal(avatarPatch.res.status, 200);
+
+    const avatarGet = await student.fetch(`/api/users/${userId}/avatar`);
+    assert.equal(avatarGet.status, 200);
+    assert.equal(avatarGet.headers.get("content-type"), "image/jpeg");
+    const avatarBuf = Buffer.from(await avatarGet.arrayBuffer());
+    assert.deepEqual(avatarBuf.subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
+    const avatarCheckFile = path.join(tmpDir, "downloaded-avatar.jpg");
+    await fsp.writeFile(avatarCheckFile, avatarBuf);
+    const avatarProbe = JSON.parse(
+        spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", avatarCheckFile], {
+            encoding: "utf8",
+        }).stdout,
+    );
+    assert.equal(avatarProbe.streams[0].width, 512);
+    assert.equal(avatarProbe.streams[0].height, 512);
+
+    // 2. PNG cover upload -> resized <= 1200 JPEG
+    const audioForm = new FormData();
+    audioForm.set("title", "Compressed Cover Track");
+    audioForm.set("year", "2026");
+    audioForm.set("tags", JSON.stringify(["Soundscape"]));
+    audioForm.set("media", new File([await fsp.readFile(wavPath)], "tone.wav", { type: "audio/wav" }));
+    audioForm.set("cover", new File([await fsp.readFile(coverPngPath)], "cover.png", { type: "image/png" }));
+    const audioUp = await student.json("/api/tracks", { method: "POST", body: audioForm });
+    assert.equal(audioUp.res.status, 202);
+    const audioProcessed = await pollUntil(async () => {
+        const res = await student.json(`/api/tracks/${audioUp.data.track.id}`);
+        return res.data?.track?.status !== "processing" ? res.data.track : null;
+    });
+
+    const coverGet = await student.fetch(audioProcessed.coverUrl);
+    assert.equal(coverGet.status, 200);
+    assert.equal(coverGet.headers.get("content-type"), "image/jpeg");
+    const coverBuf = Buffer.from(await coverGet.arrayBuffer());
+    assert.deepEqual(coverBuf.subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
+    const coverCheckFile = path.join(tmpDir, "downloaded-cover.jpg");
+    await fsp.writeFile(coverCheckFile, coverBuf);
+    const coverProbe = JSON.parse(
+        spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", coverCheckFile], {
+            encoding: "utf8",
+        }).stdout,
+    );
+    assert.equal(coverProbe.streams[0].width, 1200);
+    assert.equal(coverProbe.streams[0].height, 675);
+
+    // 3. Video with black intro -> poster fallback grabs non-black middle frame
+    const vidForm = new FormData();
+    vidForm.set("mediaType", "video");
+    vidForm.set("title", "Fade-in Sound Film");
+    vidForm.set("year", "2026");
+    vidForm.set("tags", JSON.stringify(["Sci-Fi"]));
+    vidForm.set("media", new File([await fsp.readFile(blackIntroMp4)], "fade-in.mp4", { type: "video/mp4" }));
+    const vidUp = await student.json("/api/tracks", { method: "POST", body: vidForm });
+    assert.equal(vidUp.res.status, 202);
+    const vidProcessed = await pollUntil(async () => {
+        const res = await student.json(`/api/tracks/${vidUp.data.track.id}`);
+        return res.data?.track?.status !== "processing" ? res.data.track : null;
+    });
+
+    const posterGet = await student.fetch(vidProcessed.coverUrl);
+    assert.equal(posterGet.status, 200);
+    assert.equal(posterGet.headers.get("content-type"), "image/jpeg");
+    const posterCheckFile = path.join(tmpDir, "downloaded-poster.jpg");
+    await fsp.writeFile(posterCheckFile, Buffer.from(await posterGet.arrayBuffer()));
+    const posterStats = await inspectFrameStats(posterCheckFile);
+    assert.equal(posterStats.isBlankOrBlack, false, `Expected non-black middle frame, got ${JSON.stringify(posterStats)}`);
 });

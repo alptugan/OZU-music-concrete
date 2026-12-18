@@ -4,6 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import multer from "multer";
+import { optimizeImageToJpeg } from "../audioPipeline.js";
 
 const ALLOWED_IMAGE_EXT = new Map([
     ["image/jpeg", ".jpg"],
@@ -72,6 +73,7 @@ export function createUsersRouter({ config, db, storage, requireAuth }) {
 
     router.patch("/me", requireAuth, avatarUpload.single("avatar"), async (req, res, next) => {
         const tempFile = req.file?.path;
+        let optimizedAvatarPath = null;
         try {
             const rawName = req.body?.name ?? req.user.name;
             const name = String(rawName).trim();
@@ -83,12 +85,19 @@ export function createUsersRouter({ config, db, storage, requireAuth }) {
             let avatarKey = null;
 
             if (req.file) {
-                const ext = ALLOWED_IMAGE_EXT.get(req.file.mimetype) || ".jpg";
-                avatarKey = `avatars/${req.user.id}${ext}`;
+                optimizedAvatarPath = `${req.file.path}.opt.jpg`;
+                try {
+                    await optimizeImageToJpeg(req.file.path, optimizedAvatarPath, { maxDimension: 512, quality: 4 });
+                } catch {
+                    return res.status(400).json({
+                        error: "Invalid avatar image. Please upload a valid JPEG, PNG, or WebP image.",
+                    });
+                }
+                avatarKey = `avatars/${req.user.id}.jpg`;
                 if (req.user.avatar_key && req.user.avatar_key !== avatarKey) {
                     await storage.deleteObject(req.user.avatar_key).catch(() => {});
                 }
-                await storage.putFile(avatarKey, req.file.path, req.file.mimetype);
+                await storage.putFile(avatarKey, optimizedAvatarPath, "image/jpeg");
             }
 
             const updated = db.updateUserProfile(req.user.id, { name, bio, avatarKey });
@@ -96,6 +105,9 @@ export function createUsersRouter({ config, db, storage, requireAuth }) {
         } catch (err) {
             next(err);
         } finally {
+            if (optimizedAvatarPath) {
+                await fsp.rm(optimizedAvatarPath, { force: true }).catch(() => {});
+            }
             if (tempFile) {
                 await fsp.rm(tempFile, { force: true }).catch(() => {});
             }
