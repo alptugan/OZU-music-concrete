@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import {
     CreateBucketCommand,
     DeleteObjectCommand,
@@ -9,6 +12,24 @@ import {
     PutObjectCommand,
     S3Client,
 } from "@aws-sdk/client-s3";
+
+const IGNORED_STREAM_ERROR_CODES = new Set([
+    "ERR_STREAM_PREMATURE_CLOSE",
+    "ECONNRESET",
+    "EPIPE",
+    "ERR_STREAM_DESTROYED",
+]);
+
+/**
+ * Pipe a storage Readable to an HTTP response, destroying both on disconnect/error
+ * and logging unexpected non-disconnect failures.
+ */
+export function pipeStorageStream(stream, res, label = "stream") {
+    pipeline(stream, res, (err) => {
+        if (!err || IGNORED_STREAM_ERROR_CODES.has(err.code)) return;
+        console.warn(`[storage] ${label} error:`, err.code || err.message);
+    });
+}
 
 function guessContentType(key) {
     const ext = path.extname(key).toLowerCase();
@@ -163,6 +184,14 @@ function createS3Storage(s3Config) {
             accessKeyId: s3Config.accessKeyId,
             secretAccessKey: s3Config.secretAccessKey,
         },
+        requestHandler: {
+            connectionTimeout: 10_000,
+            socketTimeout: 60_000,
+            requestTimeout: 120_000,
+            throwOnRequestTimeout: true,
+            httpAgent: new http.Agent({ keepAlive: true, maxSockets: 128 }),
+            httpsAgent: new https.Agent({ keepAlive: true, maxSockets: 128 }),
+        },
     });
     const bucket = s3Config.bucket;
 
@@ -192,15 +221,21 @@ function createS3Storage(s3Config) {
         async putFile(key, filePath, contentType) {
             const stat = await fsp.stat(filePath);
             const stream = fs.createReadStream(filePath);
-            await client.send(
-                new PutObjectCommand({
-                    Bucket: bucket,
-                    Key: key,
-                    Body: stream,
-                    ContentLength: stat.size,
-                    ContentType: contentType || guessContentType(key),
-                }),
-            );
+            try {
+                await client.send(
+                    new PutObjectCommand({
+                        Bucket: bucket,
+                        Key: key,
+                        Body: stream,
+                        ContentLength: stat.size,
+                        ContentType: contentType || guessContentType(key),
+                    }),
+                );
+            } finally {
+                if (!stream.destroyed) {
+                    stream.destroy();
+                }
+            }
             return { key };
         },
         async putBuffer(key, buffer, contentType) {

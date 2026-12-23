@@ -620,7 +620,7 @@ export function initPlayer(song, waveformSelector, { height = 52, mediaElement =
     let mediaEl = mediaElement || null;
     if (mediaEl) {
         mediaEl.crossOrigin = "anonymous";
-        mediaEl.preload = hasPrecomputedPeaks ? "metadata" : "auto";
+        mediaEl.preload = "metadata";
         mediaEl.controlsList = "nodownload";
         if (!mediaEl.dataset.boundContextMenu) {
             mediaEl.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -630,10 +630,10 @@ export function initPlayer(song, waveformSelector, { height = 52, mediaElement =
             mediaEl.src = audioUrl;
         }
     } else {
-        // Stream-only HTML5 audio element
+        // Stream-only HTML5 audio element (defer network Range reads until Play when peaks exist)
         mediaEl = new Audio();
         mediaEl.crossOrigin = "anonymous";
-        mediaEl.preload = hasPrecomputedPeaks ? "metadata" : "auto";
+        mediaEl.preload = hasPrecomputedPeaks ? "none" : "metadata";
         mediaEl.controlsList = "nodownload";
         mediaEl.addEventListener("contextmenu", (e) => e.preventDefault());
         mediaEl.src = audioUrl;

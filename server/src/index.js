@@ -12,6 +12,7 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createUsersRouter } from "./routes/users.js";
 import { createTracksRouter } from "./routes/tracks.js";
 import { createAdminRouter } from "./routes/admin.js";
+import { createPlaylistsRouter } from "./routes/playlists.js";
 
 /**
  * Create the Express application and attached dependencies.
@@ -55,6 +56,7 @@ export async function createApp(configOverrides = {}) {
     app.use("/api/auth", createAuthRouter({ config, db }));
     app.use("/api/users", createUsersRouter({ config, db, storage, requireAuth }));
     app.use("/api/tracks", createTracksRouter({ config, db, storage, requireAuth }));
+    app.use("/api/playlists", createPlaylistsRouter({ db, requireAuth, requireAdmin }));
     app.use("/api/admin", createAdminRouter({ config, db, storage, requireAuth, requireAdmin }));
 
     // Serve built frontend in production (or when frontend/dist exists)

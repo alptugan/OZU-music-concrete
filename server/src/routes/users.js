@@ -1,11 +1,11 @@
 import express from "express";
-import { pipeline } from "node:stream";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import multer from "multer";
 import { optimizeImageToJpeg } from "../audioPipeline.js";
+import { pipeStorageStream } from "../storage.js";
 
 const ALLOWED_IMAGE_EXT = new Map([
     ["image/jpeg", ".jpg"],
@@ -63,7 +63,7 @@ export function createUsersRouter({ config, db, storage, requireAuth }) {
             }
             res.setHeader("Cache-Control", "public, max-age=86400");
             res.setHeader("X-Content-Type-Options", "nosniff");
-            pipeline(obj.stream, res, () => {});
+            pipeStorageStream(obj.stream, res, `user ${userId} avatar`);
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Avatar not found." });

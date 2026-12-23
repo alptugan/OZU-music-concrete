@@ -1,10 +1,10 @@
 import express from "express";
-import { pipeline } from "node:stream";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import multer from "multer";
+import { pipeStorageStream } from "../storage.js";
 import {
     enqueueTrackProcessing,
     ensureTrackSpectrogram,
@@ -341,7 +341,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
 
                 if (mediaType === "video" && mediaFile && mediaFile.size > config.maxDirectVideoUploadMb * 1024 * 1024) {
                     return res.status(413).json({
-                        error: `Direct video uploads are limited to ${config.maxDirectVideoUploadMb} MB. For larger videos (up to ${config.maxVideoImportMb} MB), share the file on Google Drive and paste the link instead.`,
+                        error: `File exceeds the ${config.maxDirectVideoUploadMb} MB upload limit (same for direct uploads and Google Drive links).`,
                     });
                 }
 
@@ -631,11 +631,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 res.setHeader("Cache-Control", "private, no-store");
             }
 
-            obj.stream.on("error", (streamErr) => {
-                if (!res.headersSent) next(streamErr);
-                else res.destroy();
-            });
-            pipeline(obj.stream, res, () => {});
+            pipeStorageStream(obj.stream, res, `track ${trackId} stream`);
         } catch (err) {
             if (err.statusCode === 416) {
                 if (err.totalSize != null) {
@@ -682,7 +678,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             } else {
                 res.setHeader("Cache-Control", "private, no-store");
             }
-            pipeline(obj.stream, res, () => {});
+            pipeStorageStream(obj.stream, res, `track ${trackId} cover`);
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Cover not found." });
@@ -748,7 +744,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             } else {
                 res.setHeader("Cache-Control", "private, no-store");
             }
-            pipeline(obj.stream, res, () => {});
+            pipeStorageStream(obj.stream, res, `track ${trackId} spectrogram`);
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Spectrogram not available." });

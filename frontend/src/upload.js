@@ -15,7 +15,7 @@ const DEFAULT_AUDIO_TAGS = [
 ];
 
 const VIDEO_FIRST_TAGS = ["Cartoon", "Sci-Fi", "Documentary", "Voice-Over", "Foley", "Animation"];
-const MAX_DIRECT_VIDEO_BYTES = 95 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 
 const DAVINCI_TUTORIAL_URL = "https://www.youtube.com/watch?v=HSWdMz3Iwpc";
 
@@ -382,13 +382,19 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         }
         if (mediaType === "video") {
             lufsPreviewEl.classList.remove("hidden");
-            if (file.size > MAX_DIRECT_VIDEO_BYTES) {
+            if (file.size > MAX_UPLOAD_BYTES) {
                 lufsPreviewEl.textContent =
-                    "File is over 95 MB — please use the Google Drive Link tab (supports up to 500 MB).";
+                    "File is over 250 MB — maximum upload size is 250 MB (file upload or Google Drive link).";
             } else {
                 lufsPreviewEl.textContent =
                     "Server will transcode to MP4 (original resolution, capped at 1080p), extract poster thumbnail, and measure loudness (LUFS).";
             }
+            return;
+        }
+        if (file.size > MAX_UPLOAD_BYTES) {
+            lufsPreviewEl.classList.remove("hidden");
+            lufsPreviewEl.textContent =
+                "File is over 250 MB — maximum upload size is 250 MB (file upload or Google Drive link).";
             return;
         }
         lufsPreviewEl.classList.remove("hidden");
@@ -426,8 +432,8 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         }
         if (mediaLabel) {
             mediaLabel.textContent = isVideo
-                ? "Video File (MP4, MOV, M4V, MKV, WebM — max 95 MB direct upload)"
-                : "Audio File (WAV, MP3, FLAC, OGG, M4A)";
+                ? "Video File (MP4, MOV, M4V, MKV, WebM — max 250 MB)"
+                : "Audio File (WAV, MP3, FLAC, OGG, M4A — max 250 MB)";
         }
         if (audioInput) {
             audioInput.value = "";
@@ -437,7 +443,7 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         }
         if (mediaHint) {
             if (isVideo) {
-                mediaHint.textContent = "Files over 95 MB? Switch to Google Drive Link above (up to 500 MB). Poster image is optional (auto-extracted from video if omitted).";
+                mediaHint.textContent = "Maximum file size is 250 MB for both direct uploads and Google Drive links. Poster image is optional (auto-extracted from video if omitted).";
                 mediaHint.classList.remove("hidden");
             } else {
                 mediaHint.textContent = "";
@@ -446,8 +452,8 @@ export function initUploadModal({ getUser, onTrackSaved }) {
         }
         if (gdriveHint) {
             gdriveHint.textContent = isVideo
-                ? "Set sharing to \"Anyone with the link\" (videos up to 500 MB supported). Server transcodes to MP4 (up to 1080p, no upscaling) and extracts a poster."
-                : "Set sharing to \"Anyone with the link\" so the server can archive a copy into RustFS.";
+                ? "Set sharing to \"Anyone with the link\" (max 250 MB). Server transcodes to MP4 (up to 1080p, no upscaling) and extracts a poster."
+                : "Set sharing to \"Anyone with the link\" (max 250 MB) so the server can archive a copy into RustFS.";
         }
         lufsPreviewEl?.classList.add("hidden");
         measuredClientLufs = null;
@@ -872,9 +878,9 @@ export function initUploadModal({ getUser, onTrackSaved }) {
                     showToast(msg, "error");
                     return;
                 }
-                if (mediaType === "video" && mediaFile.size > MAX_DIRECT_VIDEO_BYTES) {
+                if (mediaFile.size > MAX_UPLOAD_BYTES) {
                     const msg =
-                        "Direct video uploads must be under 95 MB. Please share via Google Drive Link (up to 500 MB).";
+                        "File exceeds the 250 MB limit (same for direct uploads and Google Drive links).";
                     showFormError(msg);
                     showToast(msg, "error");
                     return;

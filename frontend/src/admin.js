@@ -13,6 +13,7 @@ import {
 } from "./player.js";
 import { generatePseudoTitle } from "./pseudoTitle.js";
 import { escapeHtml, renderSongCard, renderVideoCard, updateSongCardMeta } from "./songRenderer.js";
+import { formatDurationSummary } from "./playlistEditor.js";
 import { attachTagAutocomplete } from "./tagAutocomplete.js";
 
 const STATUS_TABS = [
@@ -24,7 +25,7 @@ const STATUS_TABS = [
     { key: "failed", label: "Failed" },
 ];
 const VALID_STATUS_KEYS = new Set(STATUS_TABS.map((t) => t.key));
-const VALID_PANEL_KEYS = new Set(["queue", "users", "tags"]);
+const VALID_PANEL_KEYS = new Set(["queue", "users", "tags", "playlists"]);
 
 function getSurname(fullName) {
     const parts = String(fullName || "")
@@ -56,7 +57,17 @@ function getUserStatusLabel(user) {
     return "Google OZU";
 }
 
-export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountChanged, onViewUserProfile, onOpenVideo, onStateChange }) {
+export function initAdminView({
+    onEditTrack,
+    onArchiveChanged,
+    onPendingCountChanged,
+    onViewUserProfile,
+    onOpenVideo,
+    onCreatePlaylist,
+    onEditPlaylist,
+    onLaunchKiosk,
+    onStateChange,
+}) {
     const section = document.getElementById("admin-section");
     const sectionTitle = document.getElementById("admin-section-title");
     const sectionSubtitle = document.getElementById("admin-section-subtitle");
@@ -64,8 +75,10 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     const tabQueueBtn = document.getElementById("admin-tab-queue");
     const tabUsersBtn = document.getElementById("admin-tab-users");
     const tabTagsBtn = document.getElementById("admin-tab-tags");
+    const tabPlaylistsBtn = document.getElementById("admin-tab-playlists");
     const usersCountBadge = document.getElementById("admin-users-count");
     const tagsCountBadge = document.getElementById("admin-tags-count");
+    const playlistsCountBadge = document.getElementById("admin-playlists-count");
     const backfillLufsBtn = document.getElementById("admin-backfill-lufs-btn");
 
     const queuePanel = document.getElementById("admin-queue-panel");
@@ -88,6 +101,11 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     const addTagForm = document.getElementById("admin-add-tag-form");
     const addTagInput = document.getElementById("admin-add-tag-input");
     const tagsListEl = document.getElementById("admin-tags-list");
+
+    const playlistsPanel = document.getElementById("admin-playlists-panel");
+    const createPlaylistBtn = document.getElementById("admin-create-playlist-btn");
+    const playlistsListEl = document.getElementById("admin-playlists-list");
+    const playlistsEmptyEl = document.getElementById("admin-playlists-empty");
 
     const userDialog = document.getElementById("admin-user-dialog");
     const userForm = document.getElementById("admin-user-form");
@@ -735,6 +753,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         queuePanel?.classList.toggle("hidden", activePanel !== "queue");
         usersPanel?.classList.toggle("hidden", activePanel !== "users");
         tagsPanel?.classList.toggle("hidden", activePanel !== "tags");
+        playlistsPanel?.classList.toggle("hidden", activePanel !== "playlists");
 
         const tabClass = (active) =>
             `px-4 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1.5 ${
@@ -744,10 +763,17 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
         if (tabQueueBtn) tabQueueBtn.className = tabClass(activePanel === "queue");
         if (tabUsersBtn) tabUsersBtn.className = tabClass(activePanel === "users");
         if (tabTagsBtn) tabTagsBtn.className = tabClass(activePanel === "tags");
+        if (tabPlaylistsBtn) tabPlaylistsBtn.className = tabClass(activePanel === "playlists");
 
         if (sectionTitle) {
             sectionTitle.textContent =
-                activePanel === "queue" ? "Review Queue" : activePanel === "users" ? "Registered Users" : "Archive Tags";
+                activePanel === "queue"
+                    ? "Review Queue"
+                    : activePanel === "users"
+                      ? "Registered Users"
+                      : activePanel === "playlists"
+                        ? "Kiosk Playlists"
+                        : "Archive Tags";
         }
         if (sectionSubtitle) {
             sectionSubtitle.textContent =
@@ -755,7 +781,9 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
                     ? "Listen to student submissions, inspect spectrograms, and approve tracks to publish them to the archive."
                     : activePanel === "users"
                       ? "Click any user row to inspect their uploaded tracks, register new users, or manage profiles."
-                      : "Create, rename, or remove archive tags across all tracks.";
+                      : activePanel === "playlists"
+                        ? "Curate mixed audio and video playlists for exhibition kiosks and assign playlist editors."
+                        : "Create, rename, or remove archive tags across all tracks.";
         }
     }
 
@@ -775,12 +803,106 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             }
             if (activePanel === "users") return loadUsers();
             if (activePanel === "tags") return loadTags();
+            if (activePanel === "playlists") return loadPlaylists();
         }
     }
 
     tabQueueBtn?.addEventListener("click", () => switchAdminPanel("queue"));
     tabUsersBtn?.addEventListener("click", () => switchAdminPanel("users"));
     tabTagsBtn?.addEventListener("click", () => switchAdminPanel("tags"));
+    tabPlaylistsBtn?.addEventListener("click", () => switchAdminPanel("playlists"));
+
+    createPlaylistBtn?.addEventListener("click", () => onCreatePlaylist?.());
+
+    playlistsListEl?.addEventListener("click", async (e) => {
+        const editBtn = e.target.closest("[data-admin-pl-edit]");
+        if (editBtn) {
+            onEditPlaylist?.(Number(editBtn.dataset.adminPlEdit));
+            return;
+        }
+        const launchBtn = e.target.closest("[data-admin-pl-launch]");
+        if (launchBtn) {
+            onLaunchKiosk?.(Number(launchBtn.dataset.adminPlLaunch));
+            return;
+        }
+        const copyBtn = e.target.closest("[data-admin-pl-copy]");
+        if (copyBtn) {
+            const id = Number(copyBtn.dataset.adminPlCopy);
+            const url = `${window.location.origin}${window.location.pathname}#kiosk/${id}`;
+            try {
+                await navigator.clipboard.writeText(url);
+                showToast("Kiosk playlist link copied.", "info");
+            } catch {
+                showToast(`Kiosk link: #kiosk/${id}`, "info");
+            }
+        }
+    });
+
+    async function loadPlaylists() {
+        try {
+            const data = await apiGet("/api/playlists/manage");
+            const playlists = data.playlists || [];
+            if (playlistsCountBadge) playlistsCountBadge.textContent = String(playlists.length);
+            if (!playlistsListEl) return;
+
+            playlistsListEl.innerHTML = "";
+            playlistsEmptyEl?.classList.toggle("hidden", playlists.length > 0);
+            if (playlists.length === 0) return;
+
+            playlistsListEl.innerHTML = playlists
+                .map((pl) => {
+                    const thumb = pl.coverUrl
+                        ? `<img src="${escapeHtml(pl.coverUrl)}" alt="${escapeHtml(pl.title)}" class="w-full h-full object-cover" />`
+                        : `<div class="w-full h-full bg-white/5 flex items-center justify-center"><span class="material-symbols-outlined text-3xl text-primary/60">playlist_play</span></div>`;
+                    const editors = (pl.editors || []).map((ed) => escapeHtml(ed.name)).join(", ");
+                    const breakdown = [
+                        pl.videoCount > 0 ? `${pl.videoCount} video` : "",
+                        pl.audioCount > 0 ? `${pl.audioCount} audio` : "",
+                    ]
+                        .filter(Boolean)
+                        .join(" · ");
+                    return `
+                        <article class="rounded-xl bg-surface-container-low border border-white/10 overflow-hidden flex flex-col">
+                            <div class="relative aspect-video bg-black overflow-hidden">
+                                ${thumb}
+                                <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                                    pl.isPublic
+                                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
+                                        : "bg-black/75 text-white/70 border border-white/15"
+                                }">${pl.isPublic ? "Published" : "Draft"}</span>
+                                <span class="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/80 font-mono text-[10px] text-white tabular-nums">${formatDurationSummary(pl.totalDuration)}</span>
+                            </div>
+                            <div class="p-4 flex flex-col gap-2 flex-1">
+                                <h3 class="font-headline text-base font-bold text-white truncate">${escapeHtml(pl.title)}</h3>
+                                ${pl.description ? `<p class="text-xs text-white/55 line-clamp-2">${escapeHtml(pl.description)}</p>` : ""}
+                                <div class="text-[11px] text-white/60">
+                                    <span class="text-primary font-bold">${pl.trackCount}</span> ${pl.trackCount === 1 ? "track" : "tracks"}${breakdown ? ` (${breakdown})` : ""} · ${pl.preloadGapSec}s gap
+                                </div>
+                                <div class="text-[11px] text-white/45 truncate">
+                                    <span class="text-white/30">Editors:</span> ${editors || "Admins only"}
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2 mt-auto pt-3 border-t border-white/5">
+                                    <button type="button" data-admin-pl-edit="${pl.id}"
+                                        class="px-3 py-1.5 rounded bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] font-bold uppercase tracking-wider text-white cursor-pointer">Edit</button>
+                                    <button type="button" data-admin-pl-launch="${pl.id}"
+                                        class="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-primary text-black text-[11px] font-bold uppercase tracking-wider cursor-pointer hover:brightness-110">
+                                        <span class="material-symbols-outlined text-sm">tv</span>
+                                        <span>Launch Kiosk</span>
+                                    </button>
+                                    <button type="button" data-admin-pl-copy="${pl.id}" title="Copy Kiosk Link"
+                                        class="ml-auto p-1.5 rounded bg-white/5 hover:bg-white/15 border border-white/10 text-white/70 hover:text-primary cursor-pointer" aria-label="Copy Kiosk Link">
+                                        <span class="material-symbols-outlined text-sm">link</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </article>
+                    `;
+                })
+                .join("");
+        } catch (err) {
+            showToast(err.message || "Failed to load playlists.", "error");
+        }
+    }
 
     backfillLufsBtn?.addEventListener("click", async () => {
         backfillLufsBtn.disabled = true;
@@ -1684,7 +1806,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
             closeUsersMiniPlayer();
         }
         applyPanelUi(activePanel);
-        await Promise.all([loadUsers(), loadTags()]);
+        await Promise.all([loadUsers(), loadTags(), loadPlaylists()]);
         if (activePanel === "queue") {
             await loadQueue();
         }
@@ -1812,6 +1934,7 @@ export function initAdminView({ onEditTrack, onArchiveChanged, onPendingCountCha
     return {
         load,
         refreshPendingBadge,
+        refreshPlaylists: loadPlaylists,
         updateTrackInPlace,
         resetMiniPlayer: closeUsersMiniPlayer,
         setState,

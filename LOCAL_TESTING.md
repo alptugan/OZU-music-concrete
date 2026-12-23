@@ -72,18 +72,18 @@ When `DEV_AUTH_BYPASS=true` is enabled (and `NODE_ENV` is not `production`):
 
 ## 4. Manual QA Checklist (Audio & Sound-for-Picture Video)
 
-### A. Direct Video Upload (`<= 95 MB`)
+### A. Direct Video Upload (`<= 250 MB`)
 
 1. Click **+ Submit Track** and switch to the **Video** tab.
 2. Verify starter video tags appear first (`Cartoon`, `Sci-Fi`, `Documentary`, `Voice-Over`, `Foley`, `Animation`).
-3. Upload an `.mp4`, `.mov`, `.m4v`, or `.mkv` file under `95 MB` (including quiet `-23` / `-24 LUFS` cinema mixes).
+3. Upload an `.mp4`, `.mov`, `.m4v`, or `.mkv` file under `250 MB` (including quiet `-23` / `-24 LUFS` cinema mixes).
 4. Confirm:
    - Video LUFS checks are **warning-only** (quiet mixes are not auto-rejected).
    - Processing transcodes to 1080p max H.264/AAC MP4 (`+faststart`), extracts waveform peaks + spectrogram, and auto-captures a JPEG poster frame if no custom cover is uploaded.
 
-### B. Google Drive Single Link & Mixed Folder Import (`<= 500 MB`)
+### B. Google Drive Single Link & Mixed Folder Import (`<= 250 MB`)
 
-1. Test submitting a public Google Drive video link in the Upload modal (server-side downloads allow up to `500 MB`).
+1. Test submitting a public Google Drive video link in the Upload modal (same `250 MB` cap as direct file uploads).
 2. In **Admin -> Import Drive Folder**, scan a shared folder containing mixed `.mp4`/`.mov` and `.mp3`/`.wav` files and verify each preview row shows the **Audio** or **Video** badge alongside student name extraction.
 
 ### C. Admin Moderation & User Drawer
@@ -127,4 +127,4 @@ git commit -m "Add sound-for-picture video pipeline and dedicated showcase"
 git push origin main
 ```
 
-Production defaults already match `MAX_DIRECT_VIDEO_UPLOAD_MB=95` (for Cloudflare Tunnel's 100 MB request cap) and `MAX_VIDEO_IMPORT_MB=500` (for Google Drive imports). See [DEPLOYMENT.md](DEPLOYMENT.md) for Coolify, RustFS, and Cloudflare Tunnel setup details.
+Production defaults cap both direct file uploads and Google Drive imports at `250 MB` (`MAX_UPLOAD_MB=250`, `MAX_DIRECT_VIDEO_UPLOAD_MB=250`, `MAX_VIDEO_IMPORT_MB=250`). See [DEPLOYMENT.md](DEPLOYMENT.md) for Coolify, RustFS, Cloudflare Tunnel (100 MB Free Tunnel caveat), and `JOB_QUEUE_CONCURRENCY=1` details.

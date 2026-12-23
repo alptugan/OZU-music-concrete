@@ -74,15 +74,16 @@ Skip this section if you already connected your GitHub App to Coolify.
    S3_ACCESS_KEY_ID=<your RustFS access key>
    S3_SECRET_ACCESS_KEY=<your RustFS secret key>
    S3_FORCE_PATH_STYLE=true
-   MAX_UPLOAD_MB=95
-   MAX_DIRECT_VIDEO_UPLOAD_MB=95
-   MAX_VIDEO_IMPORT_MB=500
+   MAX_UPLOAD_MB=250
+   MAX_DIRECT_VIDEO_UPLOAD_MB=250
+   MAX_VIDEO_IMPORT_MB=250
    MAX_COVER_MB=10
+   JOB_QUEUE_CONCURRENCY=1
    ```
    > **Gotchas to avoid:**
    > - Do **not** set `NODE_ENV=production` as a **Build time** variable in Coolify (our [Dockerfile](Dockerfile) already sets `NODE_ENV=production` in the final runtime stage after `vite` builds the frontend; having it active at build time causes `pnpm` to skip `devDependencies`).
    > - Use `https://` for `APP_URL` even though Coolify's **Domains** field uses `http://`.
-   > - Keep `MAX_UPLOAD_MB=95` when behind Cloudflare Free Tunnel (100 MB request cap). Larger WAV files can be submitted via the **Google Drive Link** tab, which the server downloads directly.
+   > - Both direct file uploads and Google Drive links are capped at `250 MB` (`MAX_UPLOAD_MB=250`). Note that Cloudflare Free Tunnel enforces a 100 MB request body limit on direct browser uploads; files between 100 MB and 250 MB require submitting via the **Google Drive Link** tab (downloaded server-side) unless your ingress plan allows larger bodies.
    > - If any secret contains `$`, disable `$VARIABLES` interpolation on that variable in Coolify.
 
 ---

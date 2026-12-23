@@ -55,6 +55,8 @@ export function loadConfig(overrides = {}) {
     const s3Endpoint = overrides.s3?.endpoint ?? process.env.S3_ENDPOINT ?? "";
     const storageDriver = overrides.storageDriver ?? process.env.STORAGE_DRIVER ?? (s3Endpoint ? "s3" : "local");
 
+    const maxUploadMb = Number(overrides.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 250);
+
     return {
         port: Number(overrides.port ?? process.env.PORT ?? 3000),
         nodeEnv,
@@ -83,9 +85,11 @@ export function loadConfig(overrides = {}) {
                     ? Boolean(overrides.s3.forcePathStyle)
                     : process.env.S3_FORCE_PATH_STYLE !== "false",
         },
-        maxUploadMb: Number(overrides.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 200),
-        maxDirectVideoUploadMb: Number(overrides.maxDirectVideoUploadMb ?? process.env.MAX_DIRECT_VIDEO_UPLOAD_MB ?? 95),
-        maxVideoImportMb: Number(overrides.maxVideoImportMb ?? process.env.MAX_VIDEO_IMPORT_MB ?? 500),
+        maxUploadMb,
+        maxDirectVideoUploadMb: Number(
+            overrides.maxDirectVideoUploadMb ?? process.env.MAX_DIRECT_VIDEO_UPLOAD_MB ?? maxUploadMb,
+        ),
+        maxVideoImportMb: Number(overrides.maxVideoImportMb ?? process.env.MAX_VIDEO_IMPORT_MB ?? maxUploadMb),
         maxCoverMb: Number(overrides.maxCoverMb ?? process.env.MAX_COVER_MB ?? 10),
         frontendDistDir: path.resolve(
             overrides.frontendDistDir ?? process.env.FRONTEND_DIST_DIR ?? path.resolve(serverRoot, "../frontend/dist"),

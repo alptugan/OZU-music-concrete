@@ -59,6 +59,32 @@ export function createDb(dbPath) {
             name TEXT NOT NULL UNIQUE COLLATE NOCASE,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         );
+
+        CREATE TABLE IF NOT EXISTS playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            is_public INTEGER NOT NULL DEFAULT 1,
+            preload_gap_sec INTEGER NOT NULL DEFAULT 4,
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS playlist_items (
+            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (playlist_id, track_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_playlist_items_order ON playlist_items(playlist_id, position);
+
+        CREATE TABLE IF NOT EXISTS playlist_editors (
+            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            PRIMARY KEY (playlist_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_playlist_editors_user ON playlist_editors(user_id);
     `);
 
     // Idempotent column migrations for existing databases
@@ -1049,6 +1075,276 @@ export function createDb(dbPath) {
                 }
             }
             return { rows, counts };
+        },
+
+        // --- Kiosk Playlists ---
+        isPlaylistEditor(playlistId, userId) {
+            if (!userId) return false;
+            const row = db
+                .prepare("SELECT 1 AS ok FROM playlist_editors WHERE playlist_id = ? AND user_id = ?")
+                .get(playlistId, userId);
+            return Boolean(row);
+        },
+
+        canEditPlaylist(playlistId, user) {
+            if (!user) return false;
+            if (user.role === "admin") return true;
+            return this.isPlaylistEditor(playlistId, user.id);
+        },
+
+        getPlaylistRowById(playlistId) {
+            return db.prepare("SELECT * FROM playlists WHERE id = ?").get(playlistId);
+        },
+
+        getPlaylistEditors(playlistId) {
+            return db
+                .prepare(
+                    `SELECT u.id, u.name, u.email, u.role
+                     FROM playlist_editors pe
+                     JOIN users u ON u.id = pe.user_id
+                     WHERE pe.playlist_id = ?
+                     ORDER BY u.name COLLATE NOCASE ASC`,
+                )
+                .all(playlistId);
+        },
+
+        _formatPlaylistSummary(row, { includeEditors = false } = {}) {
+            if (!row) return null;
+            const approvedItems = db
+                .prepare(
+                    `SELECT t.id, t.media_type, t.duration, t.cover_key, t.updated_at
+                     FROM playlist_items pi
+                     JOIN tracks t ON t.id = pi.track_id
+                     WHERE pi.playlist_id = ? AND t.status = 'approved' AND t.stream_key IS NOT NULL
+                     ORDER BY pi.position ASC`,
+                )
+                .all(row.id);
+
+            let audioCount = 0;
+            let videoCount = 0;
+            let totalDuration = 0;
+            let coverUrl = null;
+            for (const item of approvedItems) {
+                if (item.media_type === "video") videoCount++;
+                else audioCount++;
+                if (typeof item.duration === "number" && Number.isFinite(item.duration) && item.duration > 0) {
+                    totalDuration += item.duration;
+                }
+                if (!coverUrl && item.cover_key) {
+                    coverUrl = `/api/tracks/${item.id}/cover?v=${encodeURIComponent(item.updated_at || "")}`;
+                }
+            }
+
+            const result = {
+                id: row.id,
+                title: row.title,
+                description: row.description || "",
+                isPublic: Boolean(row.is_public),
+                preloadGapSec: Math.min(10, Math.max(2, Number(row.preload_gap_sec) || 4)),
+                createdBy: row.created_by ?? null,
+                createdAt: row.created_at,
+                updatedAt: row.updated_at,
+                trackCount: approvedItems.length,
+                audioCount,
+                videoCount,
+                totalDuration: Math.round(totalDuration * 10) / 10,
+                coverUrl,
+            };
+
+            if (includeEditors) {
+                result.editors = this.getPlaylistEditors(row.id);
+            }
+            return result;
+        },
+
+        listPublicPlaylists() {
+            const rows = db
+                .prepare("SELECT * FROM playlists WHERE is_public = 1 ORDER BY updated_at DESC, id DESC")
+                .all();
+            return rows.map((row) => this._formatPlaylistSummary(row, { includeEditors: false }));
+        },
+
+        listManageablePlaylists(user) {
+            if (!user) return [];
+            const rows =
+                user.role === "admin"
+                    ? db.prepare("SELECT * FROM playlists ORDER BY updated_at DESC, id DESC").all()
+                    : db
+                          .prepare(
+                              `SELECT p.*
+                               FROM playlists p
+                               JOIN playlist_editors pe ON pe.playlist_id = p.id
+                               WHERE pe.user_id = ?
+                               ORDER BY p.updated_at DESC, p.id DESC`,
+                          )
+                          .all(user.id);
+            return rows.map((row) => this._formatPlaylistSummary(row, { includeEditors: true }));
+        },
+
+        getPlaylistWithTracks(playlistId, { includeEditors = false } = {}) {
+            const row = db.prepare("SELECT * FROM playlists WHERE id = ?").get(playlistId);
+            if (!row) return null;
+
+            const trackRows = db
+                .prepare(
+                    `SELECT t.*, pi.position AS playlist_position
+                     FROM playlist_items pi
+                     JOIN tracks t ON t.id = pi.track_id
+                     WHERE pi.playlist_id = ? AND t.status = 'approved' AND t.stream_key IS NOT NULL
+                     ORDER BY pi.position ASC`,
+                )
+                .all(playlistId);
+
+            const tracks = trackRows.map((tr) => ({
+                ...formatTrack(tr),
+                position: tr.playlist_position,
+            }));
+
+            let audioCount = 0;
+            let videoCount = 0;
+            let totalDuration = 0;
+            let coverUrl = null;
+            for (const tr of tracks) {
+                if (tr.mediaType === "video") videoCount++;
+                else audioCount++;
+                if (typeof tr.duration === "number" && Number.isFinite(tr.duration) && tr.duration > 0) {
+                    totalDuration += tr.duration;
+                }
+                if (!coverUrl && tr.coverUrl) {
+                    coverUrl = tr.coverUrl;
+                }
+            }
+
+            const result = {
+                id: row.id,
+                title: row.title,
+                description: row.description || "",
+                isPublic: Boolean(row.is_public),
+                preloadGapSec: Math.min(10, Math.max(2, Number(row.preload_gap_sec) || 4)),
+                createdBy: row.created_by ?? null,
+                createdAt: row.created_at,
+                updatedAt: row.updated_at,
+                trackCount: tracks.length,
+                audioCount,
+                videoCount,
+                totalDuration: Math.round(totalDuration * 10) / 10,
+                coverUrl,
+                tracks,
+            };
+
+            if (includeEditors) {
+                result.editors = this.getPlaylistEditors(row.id);
+            }
+            return result;
+        },
+
+        createPlaylist({ title, description = "", isPublic = true, preloadGapSec = 4, createdBy = null }) {
+            const gap = Math.min(10, Math.max(2, Math.round(Number(preloadGapSec) || 4)));
+            const info = db
+                .prepare(
+                    `INSERT INTO playlists (title, description, is_public, preload_gap_sec, created_by)
+                     VALUES (?, ?, ?, ?, ?)`,
+                )
+                .run(String(title).trim(), String(description || "").trim(), isPublic ? 1 : 0, gap, createdBy ?? null);
+            return Number(info.lastInsertRowid);
+        },
+
+        updatePlaylist(playlistId, { title, description, isPublic, preloadGapSec }) {
+            const existing = db.prepare("SELECT * FROM playlists WHERE id = ?").get(playlistId);
+            if (!existing) return null;
+            const nextTitle = title !== undefined ? String(title).trim() : existing.title;
+            const nextDesc = description !== undefined ? String(description).trim() : existing.description;
+            const nextPublic = isPublic !== undefined ? (isPublic ? 1 : 0) : existing.is_public;
+            const nextGap =
+                preloadGapSec !== undefined
+                    ? Math.min(10, Math.max(2, Math.round(Number(preloadGapSec) || 4)))
+                    : existing.preload_gap_sec;
+            db.prepare(
+                `UPDATE playlists
+                 SET title = ?, description = ?, is_public = ?, preload_gap_sec = ?, updated_at = datetime('now')
+                 WHERE id = ?`,
+            ).run(nextTitle, nextDesc, nextPublic, nextGap, playlistId);
+            return db.prepare("SELECT * FROM playlists WHERE id = ?").get(playlistId);
+        },
+
+        deletePlaylist(playlistId) {
+            const info = db.prepare("DELETE FROM playlists WHERE id = ?").run(playlistId);
+            return info.changes > 0;
+        },
+
+        setPlaylistItems(playlistId, trackIds = []) {
+            const uniqueIds = [];
+            const seen = new Set();
+            for (const raw of Array.isArray(trackIds) ? trackIds : []) {
+                const id = Number(raw);
+                if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
+                seen.add(id);
+                uniqueIds.push(id);
+            }
+
+            if (uniqueIds.length > 0) {
+                const checkStmt = db.prepare("SELECT id, status, stream_key FROM tracks WHERE id = ?");
+                for (const id of uniqueIds) {
+                    const tr = checkStmt.get(id);
+                    if (!tr || tr.status !== "approved" || !tr.stream_key) {
+                        const err = new Error("Only approved playable tracks can be added to a playlist.");
+                        err.statusCode = 400;
+                        throw err;
+                    }
+                }
+            }
+
+            const deleteStmt = db.prepare("DELETE FROM playlist_items WHERE playlist_id = ?");
+            const insertStmt = db.prepare(
+                "INSERT INTO playlist_items (playlist_id, track_id, position) VALUES (?, ?, ?)",
+            );
+            const touchStmt = db.prepare("UPDATE playlists SET updated_at = datetime('now') WHERE id = ?");
+
+            db.exec("BEGIN");
+            try {
+                deleteStmt.run(playlistId);
+                uniqueIds.forEach((trackId, pos) => {
+                    insertStmt.run(playlistId, trackId, pos);
+                });
+                touchStmt.run(playlistId);
+                db.exec("COMMIT");
+            } catch (err) {
+                db.exec("ROLLBACK");
+                throw err;
+            }
+        },
+
+        setPlaylistEditors(playlistId, userIds = []) {
+            const uniqueIds = [];
+            const seen = new Set();
+            for (const raw of Array.isArray(userIds) ? userIds : []) {
+                const id = Number(raw);
+                if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
+                if (!stmts.getUserById.get(id)) {
+                    const err = new Error("One or more selected editor accounts do not exist.");
+                    err.statusCode = 400;
+                    throw err;
+                }
+                seen.add(id);
+                uniqueIds.push(id);
+            }
+
+            const deleteStmt = db.prepare("DELETE FROM playlist_editors WHERE playlist_id = ?");
+            const insertStmt = db.prepare("INSERT INTO playlist_editors (playlist_id, user_id) VALUES (?, ?)");
+            const touchStmt = db.prepare("UPDATE playlists SET updated_at = datetime('now') WHERE id = ?");
+
+            db.exec("BEGIN");
+            try {
+                deleteStmt.run(playlistId);
+                for (const userId of uniqueIds) {
+                    insertStmt.run(playlistId, userId);
+                }
+                touchStmt.run(playlistId);
+                db.exec("COMMIT");
+            } catch (err) {
+                db.exec("ROLLBACK");
+                throw err;
+            }
         },
     };
 }

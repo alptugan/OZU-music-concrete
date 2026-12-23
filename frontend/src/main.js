@@ -9,6 +9,8 @@ import { fetchAuthState, initAuthUi, showToast } from "./auth.js";
 import { computeLufsAdjustment } from "./loudness.js";
 import { initUploadModal } from "./upload.js";
 import { initAdminView } from "./admin.js";
+import { initKioskView } from "./kiosk.js";
+import { formatDurationSummary, initPlaylistEditor } from "./playlistEditor.js";
 import {
     escapeHtml,
     fetchPublicTracksPage,
@@ -42,9 +44,10 @@ let myTracksCache = [];
 let activeTags = new Set();
 let activeYears = new Set();
 let searchQuery = "";
-let currentView = "featured"; // "featured" | "feed" | "videos" | "video" | "mine" | "admin"
+let currentView = "featured"; // "featured" | "feed" | "videos" | "video" | "kiosk" | "mine" | "admin"
 let profileUserId = null;
 let currentVideoId = null;
+let currentPlaylistId = null;
 let activeVideoDetail = null;
 let myTracksPollTimer = null;
 
@@ -851,7 +854,64 @@ async function loadVideoDetail(videoId) {
     }
 }
 
-async function loadMyTracks(uploadModal, onOpenVideo) {
+async function loadMyPlaylists(playlistEditor, onLaunchKiosk) {
+    const wrapEl = document.getElementById("my-playlists-wrap");
+    const listEl = document.getElementById("my-playlists-list");
+    if (!wrapEl || !listEl) return;
+
+    try {
+        const data = await apiGet("/api/playlists/manage");
+        const playlists = data.playlists || [];
+        if (playlists.length === 0) {
+            wrapEl.classList.add("hidden");
+            listEl.innerHTML = "";
+            return;
+        }
+        wrapEl.classList.remove("hidden");
+        listEl.innerHTML = playlists
+            .map((pl) => {
+                const statusLabel = pl.isPublic ? "Published" : "Draft";
+                return `
+                    <article class="rounded-xl bg-surface-container-low border border-white/10 p-4 flex flex-col gap-2">
+                        <div class="flex items-start justify-between gap-2">
+                            <h3 class="font-headline text-base font-bold text-white truncate">${escapeHtml(pl.title)}</h3>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider flex-shrink-0 ${
+                                pl.isPublic ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-white/60"
+                            }">${statusLabel}</span>
+                        </div>
+                        <p class="text-xs text-white/55">${pl.trackCount} ${pl.trackCount === 1 ? "track" : "tracks"} · ${formatDurationSummary(pl.totalDuration)}</p>
+                        <div class="flex items-center gap-2 pt-2">
+                            <button type="button" data-my-pl-edit="${pl.id}"
+                                class="px-3 py-1.5 rounded bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] font-bold uppercase tracking-wider text-white cursor-pointer">Edit Playlist</button>
+                            <button type="button" data-my-pl-launch="${pl.id}"
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-primary text-black text-[11px] font-bold uppercase tracking-wider cursor-pointer hover:brightness-110">
+                                <span class="material-symbols-outlined text-sm">tv</span>
+                                <span>Launch Kiosk</span>
+                            </button>
+                        </div>
+                    </article>
+                `;
+            })
+            .join("");
+
+        listEl.onclick = (e) => {
+            const editBtn = e.target.closest("[data-my-pl-edit]");
+            if (editBtn) {
+                playlistEditor?.openEdit(Number(editBtn.dataset.myPlEdit));
+                return;
+            }
+            const launchBtn = e.target.closest("[data-my-pl-launch]");
+            if (launchBtn) {
+                onLaunchKiosk?.(Number(launchBtn.dataset.myPlLaunch));
+            }
+        };
+    } catch {
+        wrapEl.classList.add("hidden");
+    }
+}
+
+async function loadMyTracks(uploadModal, onOpenVideo, playlistEditor, onLaunchKiosk) {
+    loadMyPlaylists(playlistEditor, onLaunchKiosk);
     const listEl = document.getElementById("my-tracks-list");
     const emptyEl = document.getElementById("my-tracks-empty");
     if (!listEl) return;
@@ -938,7 +998,7 @@ async function loadMyTracks(uploadModal, onOpenVideo) {
                 try {
                     await apiDelete(`/api/tracks/${id}`);
                     showToast("Track deleted.", "info");
-                    await loadMyTracks(uploadModal, onOpenVideo);
+                    await loadMyTracks(uploadModal, onOpenVideo, playlistEditor, onLaunchKiosk);
                 } catch (err) {
                     showToast(err.message, "error");
                 }
@@ -946,7 +1006,7 @@ async function loadMyTracks(uploadModal, onOpenVideo) {
         };
 
         if (tracks.some((t) => t.status === "processing") && currentView === "mine") {
-            myTracksPollTimer = setTimeout(() => loadMyTracks(uploadModal, onOpenVideo), 2500);
+            myTracksPollTimer = setTimeout(() => loadMyTracks(uploadModal, onOpenVideo, playlistEditor, onLaunchKiosk), 2500);
         }
     } catch (err) {
         showToast(err.message, "error");
@@ -1025,6 +1085,7 @@ async function init() {
     const videoDetailStageEl = document.getElementById("video-detail-stage");
     const videoDetailShareBtn = document.getElementById("video-detail-share-btn");
     const videoDetailEditBtn = document.getElementById("video-detail-edit-btn");
+    const kioskSection = document.getElementById("kiosk-section");
     const myTracksSection = document.getElementById("my-tracks-section");
     const adminSection = document.getElementById("admin-section");
     const songListEl = document.getElementById("song-list");
@@ -1050,6 +1111,8 @@ async function init() {
 
     let uploadModal;
     let adminView;
+    let playlistEditor;
+    let kioskView;
     let searchDebounceTimer = null;
     let featuredSearchDebounceTimer = null;
     let videosSearchDebounceTimer = null;
@@ -1060,6 +1123,7 @@ async function init() {
             view: currentView,
             profileUserId,
             videoId: currentVideoId,
+            playlistId: currentPlaylistId,
             adminPanel: adminState.panel,
             adminStatus: adminState.status,
         });
@@ -1086,6 +1150,9 @@ async function init() {
         destroyAllPlayers();
         if (view !== "admin") {
             adminView?.resetMiniPlayer?.();
+        }
+        if (view !== "kiosk") {
+            kioskView?.destroy?.();
         }
         if (view !== "featured") {
             if (featuredListEl) featuredListEl.innerHTML = "";
@@ -1114,6 +1181,7 @@ async function init() {
         feedSection?.classList.toggle("hidden", view !== "feed");
         videosSection?.classList.toggle("hidden", view !== "videos");
         videoDetailSection?.classList.toggle("hidden", view !== "video");
+        kioskSection?.classList.toggle("hidden", view !== "kiosk");
         myTracksSection?.classList.toggle("hidden", view !== "mine");
         adminSection?.classList.toggle("hidden", view !== "admin");
 
@@ -1129,11 +1197,19 @@ async function init() {
             await loadVideos({ reset: true });
         } else if (view === "video") {
             await loadVideoDetail(currentVideoId);
+        } else if (view === "kiosk") {
+            await kioskView.load(currentPlaylistId);
         } else if (view === "mine") {
-            await loadMyTracks(uploadModal, openVideoDetail);
+            await loadMyTracks(uploadModal, openVideoDetail, playlistEditor, launchKioskPlaylist);
         } else if (view === "admin") {
             await adminView.load();
         }
+    }
+
+    function launchKioskPlaylist(playlistId = null) {
+        currentPlaylistId = playlistId ? Number(playlistId) : null;
+        switchView("kiosk");
+        window.scrollTo({ top: 0 });
     }
 
     function openVideoDetail(videoId) {
@@ -1244,7 +1320,7 @@ async function init() {
                 return;
             }
             if (currentView === "mine") {
-                await loadMyTracks(uploadModal, openVideoDetail);
+                await loadMyTracks(uploadModal, openVideoDetail, playlistEditor, launchKioskPlaylist);
             } else if (currentView === "admin") {
                 await adminView.load();
             } else if (currentView === "video" && currentVideoId) {
@@ -1252,6 +1328,36 @@ async function init() {
             } else if (authState.user) {
                 await switchView("mine");
             }
+        },
+    });
+
+    playlistEditor = initPlaylistEditor({
+        getUser: () => authState.user,
+        onSaved: () => {
+            if (authState.user?.role === "admin") {
+                adminView?.refreshPlaylists?.();
+            }
+            if (currentView === "mine") {
+                loadMyPlaylists(playlistEditor, launchKioskPlaylist);
+            }
+        },
+        onDeleted: () => {
+            if (authState.user?.role === "admin") {
+                adminView?.refreshPlaylists?.();
+            }
+            if (currentView === "mine") {
+                loadMyPlaylists(playlistEditor, launchKioskPlaylist);
+            }
+        },
+    });
+
+    kioskView = initKioskView({
+        onExit: () => {
+            currentPlaylistId = null;
+            switchView("featured");
+        },
+        onSelectPlaylist: (pid) => {
+            launchKioskPlaylist(pid);
         },
     });
 
@@ -1269,6 +1375,9 @@ async function init() {
         },
         onViewUserProfile: goToArtistProfile,
         onOpenVideo: openVideoDetail,
+        onCreatePlaylist: () => playlistEditor.openCreate(),
+        onEditPlaylist: (id) => playlistEditor.openEdit(id),
+        onLaunchKiosk: (id) => launchKioskPlaylist(id),
         onStateChange: () => {
             if (currentView === "admin") {
                 syncRouteHash();
@@ -1281,6 +1390,7 @@ async function init() {
         let targetView = parsed.view;
         const nextProfileUserId = parsed.profileUserId;
         const nextVideoId = parsed.videoId;
+        const nextPlaylistId = parsed.playlistId;
         let redirected = false;
 
         if (targetView === "admin" && authState.user?.role !== "admin") {
@@ -1296,6 +1406,7 @@ async function init() {
 
         profileUserId = targetView === "feed" ? nextProfileUserId : null;
         currentVideoId = targetView === "video" ? nextVideoId : null;
+        currentPlaylistId = targetView === "kiosk" ? nextPlaylistId : null;
         if (targetView === "admin") {
             adminView.setState({ panel: parsed.adminPanel, status: parsed.adminStatus });
         }
@@ -1324,7 +1435,7 @@ async function init() {
             } else if (currentView === "video" && currentVideoId) {
                 await loadVideoDetail(currentVideoId);
             } else if (currentView === "mine" && user) {
-                await loadMyTracks(uploadModal, openVideoDetail);
+                await loadMyTracks(uploadModal, openVideoDetail, playlistEditor, launchKioskPlaylist);
             } else if (!user) {
                 await switchView("featured");
             }
@@ -1343,6 +1454,9 @@ async function init() {
             const target = navBtn.dataset.nav;
             if (target === "feed") {
                 profileUserId = null;
+            }
+            if (target === "kiosk") {
+                currentPlaylistId = null;
             }
             switchView(target);
         }

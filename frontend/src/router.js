@@ -1,4 +1,4 @@
-const VALID_ADMIN_PANELS = new Set(["queue", "users", "tags"]);
+const VALID_ADMIN_PANELS = new Set(["queue", "users", "tags", "playlists"]);
 const VALID_ADMIN_STATUSES = new Set(["pending", "approved", "featured", "rejected", "processing", "failed"]);
 
 /**
@@ -14,6 +14,7 @@ export function parseRouteHash(rawHash = "") {
         view: "featured",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     };
@@ -31,6 +32,16 @@ export function parseRouteHash(rawHash = "") {
 
     if (head === "videos") {
         return { ...baseState, view: "videos" };
+    }
+
+    if (head === "kiosk") {
+        if (parts[1]) {
+            const pid = Number(parts[1]);
+            if (Number.isInteger(pid) && pid > 0) {
+                return { ...baseState, view: "kiosk", playlistId: pid };
+            }
+        }
+        return { ...baseState, view: "kiosk" };
     }
 
     if (head === "video" && parts[1]) {
@@ -55,7 +66,7 @@ export function parseRouteHash(rawHash = "") {
 
     if (head === "admin") {
         const sub = parts[1]?.toLowerCase() || "queue";
-        if (sub === "users" || sub === "tags") {
+        if (sub === "users" || sub === "tags" || sub === "playlists") {
             return { ...baseState, view: "admin", adminPanel: sub };
         }
         if (sub === "queue") {
@@ -83,6 +94,7 @@ export function buildRouteHash({
     view = "featured",
     profileUserId = null,
     videoId = null,
+    playlistId = null,
     adminPanel = "queue",
     adminStatus = "pending",
 } = {}) {
@@ -90,8 +102,17 @@ export function buildRouteHash({
         const panel = VALID_ADMIN_PANELS.has(adminPanel) ? adminPanel : "queue";
         if (panel === "users") return "#admin/users";
         if (panel === "tags") return "#admin/tags";
+        if (panel === "playlists") return "#admin/playlists";
         const status = VALID_ADMIN_STATUSES.has(adminStatus) ? adminStatus : "pending";
         return `#admin/queue/${status}`;
+    }
+
+    if (view === "kiosk") {
+        const pid = Number(playlistId);
+        if (Number.isInteger(pid) && pid > 0) {
+            return `#kiosk/${pid}`;
+        }
+        return "#kiosk";
     }
 
     if (view === "mine") {

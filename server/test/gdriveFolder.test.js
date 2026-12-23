@@ -336,11 +336,12 @@ test("generatePseudoTitle returns unique, non-empty, emoji-free titles across ta
     }
 });
 
-test("hash router parses and builds exact view, profile, video, and admin tab routes", () => {
+test("hash router parses and builds exact view, profile, video, kiosk, and admin tab routes", () => {
     assert.deepEqual(parseRouteHash(""), {
         view: "featured",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -348,6 +349,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "featured",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -355,6 +357,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "feed",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -362,6 +365,31 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "videos",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#kiosk"), {
+        view: "kiosk",
+        profileUserId: null,
+        videoId: null,
+        playlistId: null,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#kiosk/12"), {
+        view: "kiosk",
+        profileUserId: null,
+        videoId: null,
+        playlistId: 12,
+        adminPanel: "queue",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#kiosk/bad"), {
+        view: "kiosk",
+        profileUserId: null,
+        videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -369,6 +397,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "video",
         profileUserId: null,
         videoId: 77,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -376,6 +405,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "videos",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -383,6 +413,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "feed",
         profileUserId: 42,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -390,6 +421,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "mine",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -397,6 +429,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "admin",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "approved",
     });
@@ -404,6 +437,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "admin",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "featured",
     });
@@ -411,6 +445,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "admin",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -418,6 +453,7 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "admin",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "users",
         adminStatus: "pending",
     });
@@ -425,13 +461,23 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
         view: "admin",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "tags",
+        adminStatus: "pending",
+    });
+    assert.deepEqual(parseRouteHash("#admin/playlists"), {
+        view: "admin",
+        profileUserId: null,
+        videoId: null,
+        playlistId: null,
+        adminPanel: "playlists",
         adminStatus: "pending",
     });
     assert.deepEqual(parseRouteHash("#unknown/route"), {
         view: "featured",
         profileUserId: null,
         videoId: null,
+        playlistId: null,
         adminPanel: "queue",
         adminStatus: "pending",
     });
@@ -440,6 +486,8 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
     assert.equal(buildRouteHash({ view: "feed" }), "#feed");
     assert.equal(buildRouteHash({ view: "videos" }), "#videos");
     assert.equal(buildRouteHash({ view: "video", videoId: 77 }), "#video/77");
+    assert.equal(buildRouteHash({ view: "kiosk" }), "#kiosk");
+    assert.equal(buildRouteHash({ view: "kiosk", playlistId: 12 }), "#kiosk/12");
     assert.equal(buildRouteHash({ view: "feed", profileUserId: 42 }), "#profile/42");
     assert.equal(buildRouteHash({ view: "mine" }), "#mine");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "pending" }), "#admin/queue/pending");
@@ -447,4 +495,5 @@ test("hash router parses and builds exact view, profile, video, and admin tab ro
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "queue", adminStatus: "featured" }), "#admin/queue/featured");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "users" }), "#admin/users");
     assert.equal(buildRouteHash({ view: "admin", adminPanel: "tags" }), "#admin/tags");
+    assert.equal(buildRouteHash({ view: "admin", adminPanel: "playlists" }), "#admin/playlists");
 });

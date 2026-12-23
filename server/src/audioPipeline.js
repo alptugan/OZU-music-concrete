@@ -3,7 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 /**
@@ -131,27 +131,22 @@ export async function downloadFromGDrive(gdriveUrl, destPath, maxBytes) {
         }
 
         let received = 0;
+        const limitMb = Math.round(maxBytes / 1024 / 1024);
         const out = fs.createWriteStream(destPath);
         const nodeReadable = Readable.fromWeb(response.body);
-
-        await new Promise((resolve, reject) => {
-            nodeReadable.on("data", (chunk) => {
+        const sizeGuard = new Transform({
+            transform(chunk, _enc, cb) {
                 received += chunk.length;
                 if (received > maxBytes) {
                     controller.abort();
-                    out.destroy();
-                    reject(
-                        new Error(
-                            `Google Drive file exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB upload limit.`,
-                        ),
-                    );
+                    cb(new Error(`Google Drive file exceeds the ${limitMb} MB upload limit.`));
+                    return;
                 }
-            });
-            nodeReadable.on("error", reject);
-            out.on("error", reject);
-            out.on("finish", resolve);
-            nodeReadable.pipe(out);
+                cb(null, chunk);
+            },
         });
+
+        await pipeline(nodeReadable, sizeGuard, out, { signal: controller.signal });
 
         const ext =
             extFromContentDisposition(response.headers.get("content-disposition")) ||
@@ -163,23 +158,43 @@ export async function downloadFromGDrive(gdriveUrl, destPath, maxBytes) {
     }
 }
 
-function runCommand(bin, args) {
+function runCommand(bin, args, { timeoutMs = 120_000 } = {}) {
     return new Promise((resolve, reject) => {
         const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
         const stdoutChunks = [];
         const stderrChunks = [];
+        let settled = false;
+        let killTimer = null;
+
+        const finish = (err, value) => {
+            if (settled) return;
+            settled = true;
+            if (timeoutTimer) clearTimeout(timeoutTimer);
+            if (killTimer) clearTimeout(killTimer);
+            if (err) reject(err);
+            else resolve(value);
+        };
+
+        const timeoutTimer =
+            timeoutMs > 0
+                ? setTimeout(() => {
+                      proc.kill("SIGTERM");
+                      killTimer = setTimeout(() => proc.kill("SIGKILL"), 5_000);
+                      finish(new Error(`${bin} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+                  }, timeoutMs)
+                : null;
 
         proc.stdout.on("data", (d) => stdoutChunks.push(d));
         proc.stderr.on("data", (d) => stderrChunks.push(d));
-        proc.on("error", reject);
+        proc.on("error", (err) => finish(err));
         proc.on("close", (code) => {
             const stdout = Buffer.concat(stdoutChunks).toString("utf8");
             const stderr = Buffer.concat(stderrChunks).toString("utf8");
             if (code !== 0) {
-                reject(new Error(`${bin} exited with code ${code}: ${stderr.trim().slice(-400)}`));
+                finish(new Error(`${bin} exited with code ${code}: ${stderr.trim().slice(-400)}`));
                 return;
             }
-            resolve({ stdout, stderr });
+            finish(null, { stdout, stderr });
         });
     });
 }
@@ -376,34 +391,38 @@ export const generateSpectrogramImage = generateSpectrogramPng;
  * Transcode input video to 1080p max H.264/AAC MP4 with faststart atom for range streaming.
  */
 export async function transcodeToStreamMp4(inputPath, outputPath) {
-    await runCommand("ffmpeg", [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        inputPath,
-        "-vf",
-        "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "23",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-movflags",
-        "+faststart",
-        outputPath,
-    ]);
+    await runCommand(
+        "ffmpeg",
+        [
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            inputPath,
+            "-vf",
+            "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+            outputPath,
+        ],
+        { timeoutMs: 10 * 60 * 1000 },
+    );
 }
 
 async function extractFrameAtTimestamp(inputPath, outputPath, seekSec = 0) {
@@ -486,31 +505,36 @@ export async function extractVideoPoster(inputPath, outputPath, duration = 0) {
  * Transcode input audio to CBR 192 kbps MP3 for instant range-seekable streaming.
  */
 export async function transcodeToStreamMp3(inputPath, outputPath) {
-    await runCommand("ffmpeg", [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        inputPath,
-        "-vn",
-        "-ac",
-        "2",
-        "-ar",
-        "44100",
-        "-c:a",
-        "libmp3lame",
-        "-b:a",
-        "192k",
-        "-write_xing",
-        "1",
-        outputPath,
-    ]);
+    await runCommand(
+        "ffmpeg",
+        [
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            inputPath,
+            "-vn",
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            "-write_xing",
+            "1",
+            outputPath,
+        ],
+        { timeoutMs: 5 * 60 * 1000 },
+    );
 }
 
 /**
  * Compute normalized waveform peak bars from an audio file using ffmpeg PCM pipe.
  */
-export async function computeWaveformPeaks(inputPath, numBars = 400) {
+export async function computeWaveformPeaks(inputPath, numBars = 400, { timeoutMs = 120_000 } = {}) {
+    const MAX_PCM_BYTES = 64 * 1024 * 1024;
     return new Promise((resolve, reject) => {
         const proc = spawn(
             "ffmpeg",
@@ -520,21 +544,52 @@ export async function computeWaveformPeaks(inputPath, numBars = 400) {
 
         const pcmChunks = [];
         const stderrChunks = [];
+        let pcmBytes = 0;
+        let settled = false;
+        let killTimer = null;
 
-        proc.stdout.on("data", (d) => pcmChunks.push(d));
+        const finish = (err, value) => {
+            if (settled) return;
+            settled = true;
+            if (timeoutTimer) clearTimeout(timeoutTimer);
+            if (killTimer) clearTimeout(killTimer);
+            if (err) reject(err);
+            else resolve(value);
+        };
+
+        const abortProc = (msg) => {
+            proc.kill("SIGTERM");
+            killTimer = setTimeout(() => proc.kill("SIGKILL"), 5_000);
+            finish(new Error(msg));
+        };
+
+        const timeoutTimer =
+            timeoutMs > 0
+                ? setTimeout(() => abortProc(`ffmpeg peaks extraction timed out after ${Math.round(timeoutMs / 1000)}s.`), timeoutMs)
+                : null;
+
+        proc.stdout.on("data", (d) => {
+            pcmBytes += d.length;
+            if (pcmBytes > MAX_PCM_BYTES) {
+                abortProc("Audio stream exceeded maximum duration for peak extraction.");
+                return;
+            }
+            pcmChunks.push(d);
+        });
         proc.stderr.on("data", (d) => stderrChunks.push(d));
-        proc.on("error", reject);
+        proc.on("error", (err) => finish(err));
         proc.on("close", (code) => {
+            if (settled) return;
             if (code !== 0) {
                 const stderr = Buffer.concat(stderrChunks).toString("utf8");
-                reject(new Error(`ffmpeg peaks extraction failed (${code}): ${stderr.trim()}`));
+                finish(new Error(`ffmpeg peaks extraction failed (${code}): ${stderr.trim()}`));
                 return;
             }
 
             const buffer = Buffer.concat(pcmChunks);
             const totalSamples = Math.floor(buffer.length / 2);
             if (totalSamples === 0) {
-                reject(new Error("Audio produced no PCM samples."));
+                finish(new Error("Audio produced no PCM samples."));
                 return;
             }
 
@@ -557,7 +612,7 @@ export async function computeWaveformPeaks(inputPath, numBars = 400) {
 
             const scale = maxPeak > 0 ? 1 / maxPeak : 1;
             const normalized = rawPeaks.map((p) => Math.round(p * scale * 1000) / 1000);
-            resolve(normalized);
+            finish(null, normalized);
         });
     });
 }
@@ -591,7 +646,8 @@ class JobQueue {
     }
 }
 
-const defaultQueue = new JobQueue(2);
+const queueConcurrency = Math.max(1, Number(process.env.JOB_QUEUE_CONCURRENCY || 1));
+const defaultQueue = new JobQueue(queueConcurrency);
 const rejectedLufsReports = new Map();
 
 function pruneRejectedLufsReports() {

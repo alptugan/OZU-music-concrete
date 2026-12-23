@@ -1,8 +1,8 @@
 import express from "express";
-import { pipeline } from "node:stream";
 import path from "node:path";
 import { enqueueLoudnessBackfill, enqueueTrackProcessing } from "../audioPipeline.js";
 import { scanGDriveFolder, slugifyArtist } from "../gdriveFolder.js";
+import { pipeStorageStream } from "../storage.js";
 
 const VALID_STATUSES = new Set(["processing", "pending", "approved", "featured", "rejected", "failed"]);
 
@@ -163,7 +163,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
             if (obj.contentLength != null) {
                 res.setHeader("Content-Length", String(obj.contentLength));
             }
-            pipeline(obj.stream, res, () => {});
+            pipeStorageStream(obj.stream, res, `track ${trackId} original`);
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Original file not found." });

@@ -6,21 +6,29 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createSessionToken, SESSION_COOKIE } from "../src/auth.js";
 import { createApp } from "../src/index.js";
 
 // A visitor who skips or leaves mid-download must not keep the storage stream open:
 // with S3 storage each one holds a connection, and 50 of them freeze the site.
 test("storage streams are released when the visitor disconnects", async (t) => {
     const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ozu-stream-test-"));
-    const { app, db, storage } = await createApp({
+    const sessionSecret = "test-session-secret-0123456789abcdef";
+    const { app, config, db, storage } = await createApp({
         nodeEnv: "test",
         dataDir: path.join(tmpDir, "data"),
         dbPath: path.join(tmpDir, "data", "archive.db"),
         storageDriver: "local",
-        sessionSecret: "test-session-secret-0123456789abcdef",
+        sessionSecret,
         frontendDistDir: path.join(tmpDir, "nonexistent-dist"),
     });
 
+    assert.equal(config.maxUploadMb, 250);
+    assert.equal(config.maxDirectVideoUploadMb, 250);
+    assert.equal(config.maxVideoImportMb, 250);
+
+    const admin = db.upsertOAuthUser({ email: "admin@ozyegin.edu.tr", name: "Admin", isAdmin: true });
+    const adminCookie = `${SESSION_COOKIE}=${createSessionToken(admin, sessionSecret)}`;
     const user = db.upsertOAuthUser({ email: "student@ozu.edu.tr", name: "Student" });
     db.updateUserProfile(user.id, { name: "Student", bio: "", avatarKey: "avatars/a.jpg" });
     const track = db.createTrack({ userId: user.id, artistName: "Student", title: "Test" });
@@ -55,17 +63,18 @@ test("storage streams are released when the visitor disconnects", async (t) => {
 
     const base = `http://127.0.0.1:${server.address().port}`;
     const routes = [
-        `/api/tracks/${track.id}/stream`,
-        `/api/tracks/${track.id}/cover`,
-        `/api/tracks/${track.id}/spectrogram`,
-        `/api/users/${user.id}/avatar`,
+        { path: `/api/tracks/${track.id}/stream` },
+        { path: `/api/tracks/${track.id}/cover` },
+        { path: `/api/tracks/${track.id}/spectrogram` },
+        { path: `/api/users/${user.id}/avatar` },
+        { path: `/api/admin/tracks/${track.id}/original`, headers: { Cookie: adminCookie } },
     ];
 
     for (const route of routes) {
-        await t.test(route, async () => {
+        await t.test(route.path, async () => {
             source = undefined;
             await new Promise((resolve, reject) => {
-                const req = http.get(`${base}${route}`, (res) => {
+                const req = http.get(`${base}${route.path}`, { headers: route.headers }, (res) => {
                     assert.equal(res.statusCode, 200);
                     res.once("data", () => {
                         req.destroy();
