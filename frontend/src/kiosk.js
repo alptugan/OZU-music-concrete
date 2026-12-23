@@ -290,9 +290,11 @@ export function initKioskView({ onExit, onSelectPlaylist } = {}) {
                                             ${escapeHtml(pl.title)}
                                         </h2>
                                         ${pl.description ? `<p class="text-sm text-white/60 line-clamp-2">${escapeHtml(pl.description)}</p>` : ""}
-                                        <div class="mt-auto pt-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-primary/90">
+                                        <div class="mt-auto pt-3 flex items-center flex-wrap gap-2 text-xs font-bold uppercase tracking-wider text-primary/90">
                                             <span>${pl.trackCount} ${pl.trackCount === 1 ? "Track" : "Tracks"}</span>
                                             ${breakdown ? `<span class="text-white/30">·</span><span class="text-white/55 font-normal">${breakdown}</span>` : ""}
+                                            <span class="text-white/30">·</span>
+                                            <span class="font-mono tabular-nums text-white/80 font-normal">Total ${formatDurationSummary(pl.totalDuration)}</span>
                                         </div>
                                     </div>
                                 </button>
@@ -331,9 +333,14 @@ export function initKioskView({ onExit, onSelectPlaylist } = {}) {
                         : ""
                 }
                 <div class="relative z-10 max-w-2xl flex flex-col items-center gap-6">
-                    <span class="px-3 py-1 rounded-full bg-primary/15 border border-primary/40 text-[11px] font-bold uppercase tracking-[0.2em] text-primary">
-                        ${escapeHtml(activePlaylist.title)}
-                    </span>
+                    <div class="flex flex-col items-center gap-2">
+                        <span class="px-3 py-1 rounded-full bg-primary/15 border border-primary/40 text-[11px] font-bold uppercase tracking-[0.2em] text-primary">
+                            ${escapeHtml(activePlaylist.title)}
+                        </span>
+                        <span class="text-xs font-mono tabular-nums text-white/65">
+                            ${activePlaylist.trackCount} ${activePlaylist.trackCount === 1 ? "track" : "tracks"} · Total ${formatDurationSummary(activePlaylist.totalDuration)}
+                        </span>
+                    </div>
 
                     <div class="kiosk-countdown-ring rounded-full border-2 border-primary/30 bg-black/55 backdrop-blur-md flex flex-col items-center justify-center shadow-2xl">
                         <span id="kiosk-countdown-num" class="font-headline text-6xl sm:text-8xl font-black text-white tabular-nums leading-none">${remaining}</span>
@@ -520,7 +527,7 @@ export function initKioskView({ onExit, onSelectPlaylist } = {}) {
                     </button>
                     <div class="text-center min-w-0 px-2">
                         <div class="text-xs font-bold uppercase tracking-widest text-white/80 truncate">${escapeHtml(activePlaylist.title)}</div>
-                        <div class="text-[11px] font-mono text-primary tabular-nums">${currentIndex + 1} / ${totalTracks}</div>
+                        <div class="text-[11px] font-mono text-primary tabular-nums">${currentIndex + 1} / ${totalTracks} <span class="text-white/35 mx-1">·</span> <span class="text-white/75">Total ${formatDurationSummary(activePlaylist.totalDuration)}</span></div>
                     </div>
                     <button type="button" data-kiosk-fullscreen aria-label="Toggle fullscreen"
                         class="kiosk-touch-btn inline-flex items-center justify-center px-3 rounded-xl bg-black/60 hover:bg-black/80 border border-white/15 text-white cursor-pointer">

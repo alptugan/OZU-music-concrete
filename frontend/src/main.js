@@ -879,7 +879,7 @@ async function loadMyPlaylists(playlistEditor, onLaunchKiosk) {
                                 pl.isPublic ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-white/60"
                             }">${statusLabel}</span>
                         </div>
-                        <p class="text-xs text-white/55">${pl.trackCount} ${pl.trackCount === 1 ? "track" : "tracks"} · ${formatDurationSummary(pl.totalDuration)}</p>
+                        <p class="text-xs text-white/55">${pl.trackCount} ${pl.trackCount === 1 ? "track" : "tracks"} · Total ${formatDurationSummary(pl.totalDuration)}</p>
                         <div class="flex items-center gap-2 pt-2">
                             <button type="button" data-my-pl-edit="${pl.id}"
                                 class="px-3 py-1.5 rounded bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] font-bold uppercase tracking-wider text-white cursor-pointer">Edit Playlist</button>

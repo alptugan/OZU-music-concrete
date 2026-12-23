@@ -876,7 +876,7 @@ export function initAdminView({
                                 <h3 class="font-headline text-base font-bold text-white truncate">${escapeHtml(pl.title)}</h3>
                                 ${pl.description ? `<p class="text-xs text-white/55 line-clamp-2">${escapeHtml(pl.description)}</p>` : ""}
                                 <div class="text-[11px] text-white/60">
-                                    <span class="text-primary font-bold">${pl.trackCount}</span> ${pl.trackCount === 1 ? "track" : "tracks"}${breakdown ? ` (${breakdown})` : ""} · ${pl.preloadGapSec}s gap
+                                    <span class="text-primary font-bold">${pl.trackCount}</span> ${pl.trackCount === 1 ? "track" : "tracks"}${breakdown ? ` (${breakdown})` : ""} · <span class="font-mono tabular-nums text-white/80">Total ${formatDurationSummary(pl.totalDuration)}</span> · ${pl.preloadGapSec}s gap
                                 </div>
                                 <div class="text-[11px] text-white/45 truncate">
                                     <span class="text-white/30">Editors:</span> ${editors || "Admins only"}

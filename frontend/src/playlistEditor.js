@@ -57,7 +57,7 @@ export function initPlaylistEditor({ getUser, onSaved, onDeleted } = {}) {
         if (!itemsListEl) return;
         const totalDur = selectedItems.reduce((sum, t) => sum + (Number(t.duration) || 0), 0);
         if (selectedCountEl) {
-            selectedCountEl.textContent = `${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"} · ${formatDurationSummary(totalDur)}`;
+            selectedCountEl.textContent = `${selectedItems.length} item${selectedItems.length === 1 ? "" : "s"} · Total ${formatDurationSummary(totalDur)}`;
         }
 
         if (selectedItems.length === 0) {
