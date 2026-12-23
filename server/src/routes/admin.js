@@ -1,4 +1,5 @@
 import express from "express";
+import { pipeline } from "node:stream";
 import path from "node:path";
 import { enqueueLoudnessBackfill, enqueueTrackProcessing } from "../audioPipeline.js";
 import { scanGDriveFolder, slugifyArtist } from "../gdriveFolder.js";
@@ -162,7 +163,7 @@ export function createAdminRouter({ config, db, storage, requireAuth, requireAdm
             if (obj.contentLength != null) {
                 res.setHeader("Content-Length", String(obj.contentLength));
             }
-            obj.stream.pipe(res);
+            pipeline(obj.stream, res, () => {});
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Original file not found." });

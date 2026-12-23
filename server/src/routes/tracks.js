@@ -1,4 +1,5 @@
 import express from "express";
+import { pipeline } from "node:stream";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -634,7 +635,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
                 if (!res.headersSent) next(streamErr);
                 else res.destroy();
             });
-            obj.stream.pipe(res);
+            pipeline(obj.stream, res, () => {});
         } catch (err) {
             if (err.statusCode === 416) {
                 if (err.totalSize != null) {
@@ -681,7 +682,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             } else {
                 res.setHeader("Cache-Control", "private, no-store");
             }
-            obj.stream.pipe(res);
+            pipeline(obj.stream, res, () => {});
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Cover not found." });
@@ -747,7 +748,7 @@ export function createTracksRouter({ config, db, storage, requireAuth }) {
             } else {
                 res.setHeader("Cache-Control", "private, no-store");
             }
-            obj.stream.pipe(res);
+            pipeline(obj.stream, res, () => {});
         } catch (err) {
             if (err.statusCode === 404) {
                 return res.status(404).json({ error: "Spectrogram not available." });
